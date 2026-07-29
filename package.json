@@ -1,0 +1,29 @@
+{
+  "name": "replaceme",
+  "version": "0.0.1",
+  "description": "Task lifecycle orchestrator: Jira sprint → plan gate → OpenCode → PR",
+  "type": "module",
+  "bin": {
+    "replaceme": "./dist/cli.js"
+  },
+  "scripts": {
+    "dev": "tsx src/cli/index.ts",
+    "build": "tsup src/cli/index.ts --format esm --dts --clean",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "replaceme": "tsx src/cli/index.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "jira",
+    "opencode",
+    "orchestrator",
+    "developer-tools",
+    "sprint"
+  ],
+  "license": "MIT",
+  "packageManager": "pnpm@9.15.0"
+}
