@@ -253,57 +253,57 @@ User flows:
 
 ## Implementation Tasks
 
-- [ ] **T1 (P1, human: ~1h / CC: ~10min)** — scaffold — package.json, tsconfig, vitest, bin `replaceme`
+- [x] **T1 (P1, human: ~1h / CC: ~10min)** — scaffold — package.json, tsconfig, vitest, bin `replaceme`
   - Surfaced by: scope reduction + TS decision
   - Files: `package.json`, `tsconfig.json`, `src/cli/index.ts`
   - Verify: `pnpm test` empty pass; `replaceme --help`
 
-- [ ] **T2 (P1, human: ~2h / CC: ~20min)** — domain + FSM — types, legal transitions, resume
+- [x] **T2 (P1, human: ~2h / CC: ~20min)** — domain + FSM — types, legal transitions, resume
   - Surfaced by: A4 FSM
   - Files: `src/domain/*`, `src/fsm/machine.ts`, `src/fsm/machine.test.ts`
   - Verify: vitest all transitions + illegal rejected
 
-- [ ] **T3 (P1, human: ~1h / CC: ~15min)** — store + WIP lock — JSON runs + lockfile
+- [x] **T3 (P1, human: ~1h / CC: ~15min)** — store + WIP lock — JSON runs + lockfile
   - Surfaced by: WIP=1, resume
   - Files: `src/store/runs.ts`, `src/store/lock.ts`
   - Verify: concurrent lock test
 
-- [ ] **T4 (P1, human: ~2h / CC: ~25min)** — secrets + config — keychain + config.toml
+- [x] **T4 (P1, human: ~2h / CC: ~25min)** — secrets + config — keychain + config.toml
   - Surfaced by: A5 keychain
   - Files: `src/secrets/keychain.ts`, `src/config/load.ts`, `replaceme auth`
   - Verify: mock keychain; reject missing token
 
-- [ ] **T5 (P1, human: ~3h / CC: ~30min)** — Jira client — list assigned/sprint, get issue, comment, transition
+- [x] **T5 (P1, human: ~3h / CC: ~30min)** — Jira client — list assigned/sprint, get issue, comment, transition
   - Surfaced by: wedge Jira first
   - Files: `src/jira/*`, `fixtures/jira/*`
   - Verify: MSW or undici mock fixtures
 
-- [ ] **T6 (P1, human: ~2h / CC: ~20min)** — git worktree + gh
+- [x] **T6 (P1, human: ~2h / CC: ~20min)** — git worktree + gh
   - Surfaced by: A3, Q2
   - Files: `src/git/worktree.ts`, `src/git/gh.ts`
   - Verify: temp git repo integration test
 
-- [ ] **T7 (P1, human: ~2h / CC: ~25min)** — OpenCode worker adapter
+- [x] **T7 (P1, human: ~2h / CC: ~25min)** — OpenCode worker adapter
   - Surfaced by: A2
   - Files: `src/worker/opencode.ts`
   - Verify: mock child_process; prompt includes plan path + KEY
 
-- [ ] **T8 (P1, human: ~2h / CC: ~20min)** — plan template + generate + approve CLI
+- [x] **T8 (P1, human: ~2h / CC: ~20min)** — plan template + generate + approve CLI
   - Surfaced by: Q3
   - Files: `src/plan/*`, CLI commands
   - Verify: fixture ticket → plan.md; approve FSM
 
-- [ ] **T9 (P1, human: ~3h / CC: ~30min)** — `run` + `resume` orchestration
+- [x] **T9 (P1, human: ~3h / CC: ~30min)** — `run` + `resume` orchestration
   - Surfaced by: full path + failure modes
   - Files: `src/cli/run.ts`, orchestration service
   - Verify: end-to-end mock (all adapters fake) happy + mid-fail resume
 
-- [ ] **T10 (P1, human: ~1h / CC: ~10min)** — `sync` `next` `standup` + README threat model
+- [x] **T10 (P1, human: ~1h / CC: ~10min)** — `sync` `next` `standup` + README threat model
   - Surfaced by: v0.1 CLI list
   - Files: CLI, `README.md`
   - Verify: standup renders from run history
 
-- [ ] **T11 (P2, human: ~1h / CC: ~15min)** — distribution stub — `pnpm build` (tsup), note Release later
+- [x] **T11 (P2, human: ~1h / CC: ~15min)** — distribution stub — `pnpm build` (tsup), note Release later
   - Surfaced by: distribution check defer
   - Files: `tsup.config.ts`, README install
   - Verify: `node dist/cli.js --help`

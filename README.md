@@ -8,7 +8,7 @@ You stop copy-pasting tickets into a chat.
 
 ## Status
 
-**Planning / scaffold.** Phase 0 = TypeScript CLI vertical slice (see [docs/eng-plan.md](docs/eng-plan.md)). Daemon + TUI come after dogfood.
+**Phase 0 implemented (T1–T11).** TypeScript CLI vertical slice is built and unit/integration tested (see [docs/eng-plan.md](docs/eng-plan.md)); next step is real-Jira dogfood. Daemon + TUI come after dogfood.
 
 ## Docs
 
@@ -53,10 +53,13 @@ See eng plan for full FSM diagram and failure modes.
 
 ```bash
 cd ReplaceMe
-pnpm install   # when package.json deps land
-pnpm test
-pnpm replaceme --help
+pnpm install
+pnpm test               # vitest: fsm, store, jira (mocked), git (real temp repo), orchestration
+pnpm typecheck
+pnpm replaceme --help   # runs via tsx; `pnpm build` → node dist/index.js
 ```
+
+First-time setup: create `~/.replaceme/config.toml` (run any command to get a sample printed), then `replaceme auth` (or export `JIRA_API_TOKEN`).
 
 Requires: Node 22+, `git`, `gh`, `opencode` on PATH, Jira Cloud API token.
 
