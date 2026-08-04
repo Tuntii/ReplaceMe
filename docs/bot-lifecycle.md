@@ -49,19 +49,15 @@ Merge stays human. Review is documentation + quality gate signal, not silent aut
 5. Assign tickets **to the bot**.
 6. Fallback: API token via `replaceme auth` + `[jira] auth = "token"`.
 
-**GitHub (OSS target: App; dogfood: `gh` PAT)**
+**GitHub — official public App only (`replacemebott`)**
 
-1. **Primary:** **GitHub App** — install on repos, then:
-   ```bash
-   pnpm replaceme auth-github   # PEM + app_id + installation_id → auth=app
+1. **Install** https://github.com/apps/replacemebott/installations/new on target repos.  
+   Users must **not** create their own GitHub App.
+2. ```bash
+   pnpm replaceme auth-github   # installation_id + operator PEM → auth=app
    ```
-   Push / PR / review use installation tokens (`replacemebott[bot]`). See `docs/github-app-setup.md`.
-2. **Fallback:** `[github] auth = "pat"` + `gh auth login` / `GH_TOKEN`.
-
-```bash
-export JIRA_API_TOKEN=…   # bot Atlassian token
-pnpm replaceme serve       # GitHub via App when auth=app
-```
+3. Push / PR / review as **`replacemebott[bot]`**. See `docs/github-app-setup.md`.
+4. Dev fallback only: `[github] auth = "pat"` + `gh auth login`.
 
 ---
 

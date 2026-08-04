@@ -48,7 +48,7 @@ replaceme serve          # daemon
 | Jira comments / assign | Primary UX |
 | `replaceme serve` | Local daemon (poll) |
 | OpenCode | Coding worker |
-| GitHub App | Push + PR as `app[bot]` |
+| Official GitHub App ([replacemebott](https://github.com/apps/replacemebott)) | Push + PR as `replacemebott[bot]` — users install, never create their own App |
 | Human | Plan gate + merge |
 
 See [docs/bot-lifecycle.md](docs/bot-lifecycle.md) and [docs/eng-plan.md](docs/eng-plan.md).

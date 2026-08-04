@@ -1,42 +1,20 @@
 import fs from "node:fs"
 import path from "node:path"
-import readline from "node:readline/promises"
+import { spawnSync } from "node:child_process"
 import { loadConfig, tryLoadConfig, writeConfig, type ConfigInput } from "../config/load.js"
 import {
   createInstallationToken,
   defaultPrivateKeyPath,
+  listAppInstallations,
   listInstallationRepos,
-  resolvePrivateKeyPath,
-  writePrivateKeyPem,
   type GitHubAppConfig,
 } from "../github/app-auth.js"
-import { home } from "../store/runs.js"
-
-async function ask(
-  rl: readline.Interface,
-  label: string,
-  opts?: { default?: string; required?: boolean },
-): Promise<string> {
-  const def = opts?.default
-  const hint = def !== undefined && def !== "" ? ` [${def}]` : ""
-  const answer = (await rl.question(`${label}${hint}: `)).trim()
-  const value = answer || def || ""
-  if (opts?.required !== false && !value) {
-    console.error("  (required)")
-    return ask(rl, label, opts)
-  }
-  return value
-}
-
-function yn(raw: string, defaultYes: boolean): boolean {
-  const t = raw.trim().toLowerCase()
-  if (!t) return defaultYes
-  return t === "y" || t === "yes"
-}
+import { OFFICIAL_GITHUB_APP, officialInstallUrl } from "../github/official-app.js"
+import { ask, createRl, expandHome, ok, tip, warn, yn } from "./prompt.js"
 
 /**
- * Store GitHub App credentials (PEM + app/installation ids).
- * Does NOT switch runtime primary yet — config.github.auth stays `pat` unless user opts in.
+ * Connect this machine to the **official** ReplaceMe GitHub App.
+ * Users install the public app; they do not create their own.
  */
 export async function runAuthGithub(): Promise<void> {
   const existing = tryLoadConfig()
@@ -44,67 +22,75 @@ export async function runAuthGithub(): Promise<void> {
     throw new Error("no config — run `replaceme setup` first, then `replaceme auth-github`")
   }
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stderr })
+  const rl = createRl()
   try {
     console.log(`
-replaceme auth-github — GitHub App credentials
-──────────────────────────────────────────────
-Stores App ID + installation ID in config.toml (non-secret).
-Stores private key PEM at ${defaultPrivateKeyPath()} (mode 0600).
+replaceme auth-github — official App only
+─────────────────────────────────────────
+App:  ${OFFICIAL_GITHUB_APP.html_url}
+      (everyone uses this App — do not create your own)
 
-Runtime PR ops still use \`gh\` until you set [github] auth = "app" later.
-
-Create an App (self-hosted / OSS):
-  1. Open https://github.com/settings/apps/new
-     or use the manifest: docs/github-app.manifest.json
-  2. Permissions: Contents R/W, Pull requests R/W, Metadata R
-  3. Generate a private key → download .pem
-  4. Install the App on your target repo/org
-  5. Copy App ID + Installation ID (install URL …/installations/ID)
+1. Install on your account/org + target repos:
+   ${OFFICIAL_GITHUB_APP.install_url}
+2. Operator machines need the official private key at:
+   ${defaultPrivateKeyPath()}
+   (never commit; only app operators hold the PEM)
 `)
 
-    const app_id = await ask(rl, "GitHub App ID", {
-      default: existing.github.app_id ?? "",
-      required: true,
-    })
-    const installation_id = await ask(rl, "Installation ID", {
-      default: existing.github.installation_id ?? "",
-      required: true,
-    })
-
-    const keyDefault = existing.github.private_key_path ?? defaultPrivateKeyPath()
-    const keyRaw = await ask(rl, "Private key path (PEM will be written/kept here)", {
-      default: keyDefault,
-      required: true,
-    })
-    const finalKey = expandHome(keyRaw)
-
-    let needPem = !fs.existsSync(finalKey)
-    if (fs.existsSync(finalKey)) {
-      const keep = yn(
-        await ask(rl, `PEM exists at ${finalKey} — keep it? (Y/n)`, { default: "Y", required: false }),
-        true,
-      )
-      needPem = !keep
-    }
-
-    if (needPem) {
-      console.log(`
-Paste the full PEM (including BEGIN/END lines).
-End with a line containing only: END
-`)
-      const lines: string[] = []
-      while (true) {
-        const line = await rl.question("")
-        if (line.trim() === "END") break
-        lines.push(line)
+    if (await yn(rl, "Open install page?", true)) {
+      try {
+        spawnSync("xdg-open", [officialInstallUrl()], { stdio: "ignore" })
+      } catch {
+        tip(`Open: ${OFFICIAL_GITHUB_APP.install_url}`)
       }
-      const pem = lines.join("\n")
-      writePrivateKeyPem(finalKey, pem)
-      console.log(`wrote ${finalKey}`)
     }
 
-    // Merge github section into config without clobbering other fields
+    const keyPath = path.resolve(
+      expandHome(
+        await ask(rl, "Private key PEM path (operator)", {
+          default: existing.github.private_key_path ?? defaultPrivateKeyPath(),
+        }),
+      ),
+    )
+
+    if (!fs.existsSync(keyPath)) {
+      warn(`missing PEM: ${keyPath}`)
+      tip("Place the official App private key there (chmod 600), then re-run.")
+    }
+
+    let installation_id = existing.github.installation_id ?? ""
+    if (fs.existsSync(keyPath)) {
+      try {
+        const installs = await listAppInstallations({
+          app_id: OFFICIAL_GITHUB_APP.app_id,
+          private_key_path: keyPath,
+        })
+        if (installs.length === 0) {
+          warn("no installations — complete Install in the browser first")
+        } else {
+          console.log("  installations:")
+          for (const i of installs) console.log(`    - ${i.id}  @${i.account}`)
+          installation_id =
+            installs.length === 1
+              ? installs[0]!.id
+              : await ask(rl, "Installation ID", {
+                  default: installation_id || installs[0]!.id,
+                  required: true,
+                })
+          if (installs.length === 1) ok(`installation ${installation_id} (@${installs[0]!.account})`)
+        }
+      } catch (e) {
+        warn(String(e instanceof Error ? e.message : e))
+      }
+    }
+
+    if (!installation_id) {
+      installation_id = await ask(rl, "Installation ID", {
+        default: existing.github.installation_id ?? "",
+        required: true,
+      })
+    }
+
     const input: ConfigInput = {
       site: existing.site,
       email: existing.email,
@@ -120,45 +106,34 @@ End with a line containing only: END
       auto_review: existing.auto_review,
       identity: existing.identity,
       status: existing.status,
+      jira: existing.jira,
       github: {
         auth: "app",
-        app_id,
+        app_id: OFFICIAL_GITHUB_APP.app_id,
+        client_id: OFFICIAL_GITHUB_APP.client_id,
+        app_slug: OFFICIAL_GITHUB_APP.app_slug,
         installation_id,
-        private_key_path: finalKey,
-        client_id: existing.github.client_id,
-        app_slug: existing.github.app_slug,
+        private_key_path: keyPath,
       },
     }
     writeConfig(input)
-    console.log(`config updated — github.auth=app (installation tokens primary)`)
+    ok("config: official App + installation_id (auth=app)")
 
-    const doTest = yn(
-      await ask(rl, "Mint installation token and list repos? (Y/n)", { default: "Y", required: false }),
-      true,
-    )
-    if (doTest) {
+    if (fs.existsSync(keyPath) && (await yn(rl, "Test installation token?", true))) {
       const appCfg: GitHubAppConfig = {
-        app_id,
+        app_id: OFFICIAL_GITHUB_APP.app_id,
         installation_id,
-        private_key_path: finalKey,
+        private_key_path: keyPath,
       }
       const tok = await createInstallationToken(appCfg)
-      console.log(`token ok — expires ${tok.expires_at}`)
+      ok(`token ok — expires ${tok.expires_at}`)
       const repos = await listInstallationRepos(tok.token)
-      console.log(`installation repos (${repos.length}):`)
+      console.log(`  repos (${repos.length}):`)
       for (const r of repos.slice(0, 15)) console.log(`  - ${r.full_name}`)
-      if (repos.length === 0) {
-        console.log("  (none — install the App on a repository)")
-      }
     }
 
     console.log(`
-done.
-
-Push / PR / review now use installation tokens (github.auth=app).
-Fallback anytime: set [github] auth = "pat" and use \`gh auth\`.
-
-Doctor: pnpm replaceme doctor
+done. PRs will be opened as ${OFFICIAL_GITHUB_APP.app_slug}[bot].
 `)
   } finally {
     rl.close()
@@ -171,35 +146,27 @@ export async function verifyGithubAppFromConfig(): Promise<{
   detail: string
 }> {
   const cfg = tryLoadConfig()
-  if (!cfg?.github.app_id || !cfg.github.installation_id) {
-    return { ok: false, detail: "app_id / installation_id not set — run `replaceme auth-github`" }
+  if (!cfg?.github.installation_id) {
+    return {
+      ok: false,
+      detail: `install ${OFFICIAL_GITHUB_APP.html_url} then set installation_id (replaceme auth-github)`,
+    }
   }
   const appCfg: GitHubAppConfig = {
-    app_id: cfg.github.app_id,
+    app_id: OFFICIAL_GITHUB_APP.app_id,
     installation_id: cfg.github.installation_id,
-    private_key_path: cfg.github.private_key_path ?? resolvePrivateKeyPath({
-      app_id: cfg.github.app_id,
-      installation_id: cfg.github.installation_id,
-      private_key_path: cfg.github.private_key_path,
-    }),
+    private_key_path: cfg.github.private_key_path ?? defaultPrivateKeyPath(),
   }
   try {
     const tok = await createInstallationToken(appCfg)
     const repos = await listInstallationRepos(tok.token)
     return {
       ok: true,
-      detail: `App ${cfg.github.app_id} · install ${cfg.github.installation_id} · ${repos.length} repo(s) · auth=${cfg.github.auth}`,
+      detail: `official ${OFFICIAL_GITHUB_APP.app_slug} · install ${cfg.github.installation_id} · ${repos.length} repo(s) · auth=${cfg.github.auth}`,
     }
   } catch (e) {
     return { ok: false, detail: String(e instanceof Error ? e.message : e) }
   }
 }
 
-function expandHome(p: string): string {
-  if (p.startsWith("~/")) return path.join(process.env.HOME ?? "", p.slice(2))
-  if (p === "~") return process.env.HOME ?? p
-  return path.resolve(p)
-}
-
 void loadConfig
-void home

@@ -1,67 +1,94 @@
-# GitHub App setup (credentials first)
+# GitHub App — official ReplaceMe only
 
-With `[github] auth = "app"`, push / PR / review use **installation tokens** (acts as `replacemebott[bot]`).  
-`auth = "pat"` falls back to ambient `gh` / `GH_TOKEN`.
+## Rule
 
-## Why App (OSS)
+**Everyone installs the same public App.**  
+Do **not** create your own GitHub App for ReplaceMe.
 
-Users **Install** ReplaceMe on their org/repo. No shared fake GitHub user.
+| | |
+|--|--|
+| App | [replacemebott](https://github.com/apps/replacemebott) |
+| Install | https://github.com/apps/replacemebott/installations/new |
+| PR author | `replacemebott[bot]` |
 
-| Mode | Use |
-|------|-----|
-| `github.auth = "pat"` | Dogfood now (`gh auth`) |
-| `github.auth = "app"` | Later: installation token for API as `ReplaceMe[bot]` |
+Creating a private fork-app is unsupported and breaks the product model.
 
-## Create the App (self-hosted)
+---
 
-### Option A — UI
+## What users do
 
-1. https://github.com/settings/apps/new (or org → Settings → Developer settings → GitHub Apps)
-2. Name: `ReplaceMe` (or `ReplaceMe (your-org)`)
-3. Homepage: your fork / docs URL
-4. Webhook: uncheck Active for now (no public URL required for credential dogfood)
-5. Permissions:
-   - **Repository → Contents:** Read & write  
-   - **Repository → Pull requests:** Read & write  
-   - **Repository → Metadata:** Read  
-6. Create App → note **App ID**
-7. **Generate a private key** → download `.pem`
-8. **Install App** → select repos → note **Installation ID**  
-   (URL: `https://github.com/settings/installations/<ID>` or org equivalent)
+1. Open the **install** URL above.  
+2. Choose account/org and the repos ReplaceMe may push to.  
+3. Run:
 
-### Option B — Manifest
+   ```bash
+   pnpm replaceme setup
+   # or: pnpm replaceme auth-github
+   ```
 
-Use [`github-app.manifest.json`](./github-app.manifest.json) with GitHub’s manifest flow  
-https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest
+4. Confirm **Installation ID** (wizard often auto-detects if the operator PEM is present).
 
-## Store credentials
+Installation ID appears in:
 
-```bash
-# requires existing config from setup
-pnpm replaceme auth-github
+```text
+https://github.com/settings/installations/<ID>
+# or org → Settings → GitHub Apps → Configure
 ```
 
-Prompts for:
+---
 
-- App ID  
-- Installation ID  
-- PEM path (default `~/.replaceme/github-app.pem`)  
-- Paste PEM, end with a line `END`  
+## What operators hold (not in git)
 
-Then optionally mints an installation token and lists visible repos.
+Minting installation tokens requires the **official App private key**.
 
-## Config shape
+| Location | Use |
+|----------|-----|
+| `~/.replaceme/github-app.pem` | Default path (mode `0600`) |
+| Never the git repo | Private key must not be committed |
+
+- **Publisher / self-hosted operator:** place the PEM on the machine that runs `replaceme serve`.  
+- **End users of a future hosted service:** only Install; token minting stays on the operator side.
+
+Config always pins official ids:
 
 ```toml
 [github]
-auth = "app"                 # primary: installation tokens
-app_id = "123456"
-installation_id = "12345678"
+auth = "app"
+app_id = "4486906"
+client_id = "Iv23liyhZlT7wVeCuEVR"
+app_slug = "replacemebott"
+installation_id = "YOUR_INSTALL_ID"
 private_key_path = "/home/you/.replaceme/github-app.pem"
-# auth = "pat"               # fallback: gh CLI
 ```
 
-Never commit the PEM. File mode should be `0600`.
+(`app_id` / `client_id` / `slug` are fixed in code via `src/github/official-app.ts`.)
+
+---
+
+## Permissions (official App)
+
+- **Contents:** Read & write  
+- **Pull requests:** Read & write  
+- **Metadata:** Read  
+
+Webhook may stay inactive for pure local poll dogfood.
+
+---
+
+## Fallback (dev only)
+
+```toml
+[github]
+auth = "pat"
+```
+
+```bash
+gh auth login
+```
+
+Not recommended for normal use — PRs will not be `replacemebott[bot]`.
+
+---
 
 ## Verify
 
@@ -69,14 +96,9 @@ Never commit the PEM. File mode should be `0600`.
 pnpm replaceme doctor
 ```
 
-Expect something like:
+Expect:
 
+```text
+OK  github-runtime   auth=app · PRs as GitHub App (replacemebott)
+OK  github-app       official replacemebott · install … · N repo(s)
 ```
-OK   github-app   App … · install … · N repo(s) · auth=pat (runtime still gh until primary)
-```
-
-## Later (not this slice)
-
-- Set `auth = "app"`
-- Wire `git push` / PR create / review through installation tokens
-- Optional webhooks when you have a public URL

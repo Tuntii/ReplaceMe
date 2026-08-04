@@ -62,7 +62,7 @@ The wizard walks you through **8 steps**:
 3. **Workspace** — Jira site, project, emails, repo path, status name  
 4. **Lifecycle policy** — plan AI, auto-plan, tests, auto-review  
 5. **Jira auth** — OAuth app (recommended) or API token  
-6. **GitHub App** — App ID, installation, private key (or `gh` PAT)  
+6. **GitHub** — install official **replacemebott** App (not your own)  
 7. **Doctor** — live health check  
 8. **Next steps** — how to run daily  
 
@@ -101,28 +101,26 @@ Comments appear as that user. Assign tickets to them.
 
 ---
 
-## GitHub auth options
+## GitHub — official App only
 
-### A) GitHub App (recommended / OSS default)
+**Do not create your own GitHub App.** Everyone installs the same public App:
+
+**Install:** https://github.com/apps/replacemebott/installations/new  
 
 See [github-app-setup.md](./github-app-setup.md).
 
-1. https://github.com/settings/apps/new  
-2. Permissions: **Contents** R/W, **Pull requests** R/W, **Metadata** R  
-3. Webhook can stay inactive for local dogfood  
-4. Generate private key (`.pem`)  
-5. **Install** on the target repo/org → copy Installation ID  
-6. Wizard stores App ID, Installation ID, PEM at `~/.replaceme/github-app.pem`  
-7. `[github] auth = "app"` → push/PR as `your-app[bot]`  
+1. Install **replacemebott** on your account/org + target repos.  
+2. In `replaceme setup` choose “Install official ReplaceMe App”.  
+3. Confirm **Installation ID** (often auto-detected).  
+4. Operator machines need the official PEM at `~/.replaceme/github-app.pem` (never in git).  
+5. PRs appear as **`replacemebott[bot]`**.
 
-### B) `gh` / PAT (fallback)
+### Dev fallback only
 
 ```bash
 gh auth login
-# or: export GH_TOKEN=ghp_...
+# wizard: "Temporary: gh / PAT only"
 ```
-
-Set `[github] auth = "pat"` in the wizard.
 
 ---
 

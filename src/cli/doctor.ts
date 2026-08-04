@@ -110,7 +110,7 @@ export async function runDoctor(): Promise<{ checks: Check[]; exitCode: number }
     push({
       name: "github-runtime",
       level: "ok",
-      detail: `auth=app · PRs as GitHub App (${cfg.github.app_slug ?? cfg.github.app_id ?? "?"})`,
+      detail: `auth=app · official App replacemebott[bot] · install=${cfg.github.installation_id ?? "?"}`,
     })
   }
 

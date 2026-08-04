@@ -70,6 +70,39 @@ export interface InstallationToken {
   expires_at: string
 }
 
+/** List installations for this App (requires App JWT / private key). */
+export async function listAppInstallations(
+  cfg: Pick<GitHubAppConfig, "app_id" | "private_key_path">,
+  opts?: { privateKeyPem?: string; fetchImpl?: typeof fetch },
+): Promise<{ id: string; account: string; html_url?: string }[]> {
+  const pem =
+    opts?.privateKeyPem ??
+    readPrivateKeyPem(cfg.private_key_path ?? defaultPrivateKeyPath())
+  const jwt = createAppJwt(cfg.app_id, pem)
+  const fetchFn = opts?.fetchImpl ?? fetch
+  const res = await fetchFn("https://api.github.com/app/installations?per_page=100", {
+    headers: {
+      authorization: `Bearer ${jwt}`,
+      accept: "application/vnd.github+json",
+      "x-github-api-version": "2022-11-28",
+      "user-agent": "replaceme",
+    },
+  })
+  if (!res.ok) {
+    throw new Error(`list installations failed (${res.status}): ${(await res.text()).slice(0, 300)}`)
+  }
+  const json = (await res.json()) as {
+    id: number
+    account: { login: string }
+    html_url?: string
+  }[]
+  return (Array.isArray(json) ? json : []).map((i) => ({
+    id: String(i.id),
+    account: i.account.login,
+    html_url: i.html_url,
+  }))
+}
+
 /** Exchange App JWT for an installation access token. */
 export async function createInstallationToken(
   cfg: GitHubAppConfig,

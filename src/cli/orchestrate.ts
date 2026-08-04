@@ -91,8 +91,8 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
                 `## ${name}`,
                 `Automated task lifecycle: plan (human-approved) → implement → test → review.`,
                 cfg.github.auth === "app"
-                  ? `Auth: GitHub App (\`${cfg.github.app_slug ?? "app"}\`).`
-                  : `Auth: gh/PAT.`,
+                  ? `Auth: official GitHub App (\`replacemebott[bot]\`).`
+                  : `Auth: gh/PAT (dev fallback).`,
                 `**Merge stays human.**`,
                 ``,
                 run.testSummary ? `### Tests\n${run.testSummary}` : "",

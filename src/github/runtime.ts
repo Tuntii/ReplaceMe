@@ -1,9 +1,11 @@
 import type { Config } from "../config/load.js"
 import {
   createInstallationToken,
+  defaultPrivateKeyPath,
   resolvePrivateKeyPath,
   type GitHubAppConfig,
 } from "./app-auth.js"
+import { OFFICIAL_GITHUB_APP } from "./official-app.js"
 
 let tokenCache: { token: string; expiresAtMs: number; installationId: string } | undefined
 
@@ -11,19 +13,37 @@ export function clearInstallationTokenCache(): void {
   tokenCache = undefined
 }
 
+/** Always prefer the official ReplaceMe app ids; config may only override installation. */
+export function resolveGithubAppIds(cfg: Config): {
+  app_id: string
+  client_id: string
+  app_slug: string
+  installation_id?: string
+  private_key_path: string
+} {
+  return {
+    app_id: OFFICIAL_GITHUB_APP.app_id,
+    client_id: OFFICIAL_GITHUB_APP.client_id,
+    app_slug: OFFICIAL_GITHUB_APP.app_slug,
+    installation_id: cfg.github.installation_id,
+    private_key_path: cfg.github.private_key_path ?? defaultPrivateKeyPath(),
+  }
+}
+
 function appCfgFrom(cfg: Config): GitHubAppConfig {
-  if (!cfg.github.app_id || !cfg.github.installation_id) {
+  const ids = resolveGithubAppIds(cfg)
+  if (!ids.installation_id) {
     throw new Error(
-      'github.auth=app requires app_id + installation_id — run `replaceme auth-github`',
+      `github.auth=app requires installation_id — install ${OFFICIAL_GITHUB_APP.html_url} then run setup / auth-github`,
     )
   }
   return {
-    app_id: cfg.github.app_id,
-    installation_id: cfg.github.installation_id,
+    app_id: ids.app_id,
+    installation_id: ids.installation_id,
     private_key_path: resolvePrivateKeyPath({
-      app_id: cfg.github.app_id,
-      installation_id: cfg.github.installation_id,
-      private_key_path: cfg.github.private_key_path,
+      app_id: ids.app_id,
+      installation_id: ids.installation_id,
+      private_key_path: ids.private_key_path,
     }),
   }
 }

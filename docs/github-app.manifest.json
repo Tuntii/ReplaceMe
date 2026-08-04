@@ -1,5 +1,6 @@
 {
-  "name": "ReplaceMe",
+  "_comment": "Historical / operator reference only. End users INSTALL the public app at https://github.com/apps/replacemebott — do not register a second App from this manifest.",
+  "name": "replacemebott",
   "url": "https://github.com/Tuntii/ReplaceMe",
   "hook_attributes": {
     "url": "https://example.com/github/webhook",
@@ -7,7 +8,7 @@
   },
   "redirect_url": "https://github.com/Tuntii/ReplaceMe",
   "callback_urls": [],
-  "public": false,
+  "public": true,
   "default_permissions": {
     "contents": "write",
     "pull_requests": "write",

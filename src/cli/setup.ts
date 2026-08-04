@@ -5,10 +5,11 @@ import { configPath, tryLoadConfig, writeConfig, type Config, type ConfigInput }
 import {
   createInstallationToken,
   defaultPrivateKeyPath,
+  listAppInstallations,
   listInstallationRepos,
-  writePrivateKeyPem,
   type GitHubAppConfig,
 } from "../github/app-auth.js"
+import { OFFICIAL_GITHUB_APP, officialInstallUrl } from "../github/official-app.js"
 import { createJiraClient } from "../jira/session.js"
 import {
   DEFAULT_REDIRECT_URI,
@@ -253,47 +254,52 @@ export async function runSetup(opts?: { cwd?: string }): Promise<void> {
       warn("Jira auth skipped — serve will fail until you run auth-jira or auth")
     }
 
-    // ── 6. GitHub App ────────────────────────────────────────────────
-    step(6, TOTAL_STEPS, "GitHub App")
-    tip("Open-source default: GitHub App (PRs as your-app[bot]).")
-    tip("Fallback: gh CLI / PAT.")
+    // ── 6. GitHub (official App only) ────────────────────────────────
+    step(6, TOTAL_STEPS, "GitHub — install official ReplaceMe App")
+    tip(`Everyone uses the same public App: ${OFFICIAL_GITHUB_APP.name}`)
+    tip("Do NOT create your own GitHub App.")
+    tip(`Install: ${OFFICIAL_GITHUB_APP.install_url}`)
     const ghMode = await choose(
       rl,
-      "How should ReplaceMe push & open PRs?",
+      "Connect GitHub",
       [
         {
           id: "app",
-          label: "GitHub App",
-          hint: "install on repos — docs/github-app-setup.md",
+          label: "Install official ReplaceMe App",
+          hint: `${OFFICIAL_GITHUB_APP.app_slug}[bot] opens PRs`,
         },
         {
           id: "pat",
-          label: "gh / PAT",
-          hint: "use existing `gh auth login`",
+          label: "Temporary: gh / PAT only",
+          hint: "dev fallback — not for normal use",
         },
         {
           id: "skip",
           label: "Skip for now",
-          hint: "configure later with replaceme auth-github",
+          hint: "replaceme auth-github later",
         },
       ],
-      existing?.github.auth === "pat" ? "pat" : "app",
+      "app",
     )
 
     if (ghMode === "app") {
-      await wizardGithubApp(rl, cfg)
+      await wizardOfficialGithubApp(rl, cfg)
       cfg = tryLoadConfig() ?? cfg
     } else if (ghMode === "pat") {
       input = {
         ...(tryLoadConfig() ?? input),
         github: {
-          ...(tryLoadConfig()?.github ?? input.github),
           auth: "pat",
+          app_id: OFFICIAL_GITHUB_APP.app_id,
+          client_id: OFFICIAL_GITHUB_APP.client_id,
+          app_slug: OFFICIAL_GITHUB_APP.app_slug,
+          installation_id: tryLoadConfig()?.github.installation_id,
+          private_key_path: tryLoadConfig()?.github.private_key_path,
         },
       }
       cfg = writeConfig(input)
       const gh = spawnSync("gh", ["api", "user", "-q", ".login"], { encoding: "utf8" })
-      if (gh.status === 0) ok(`gh authenticated as @${gh.stdout.trim()}`)
+      if (gh.status === 0) ok(`gh authenticated as @${gh.stdout.trim()} (PAT fallback)`)
       else warn("gh not authenticated — run: gh auth login")
     } else {
       warn("GitHub auth skipped")
@@ -419,67 +425,102 @@ async function testJira(cfg: Config): Promise<void> {
   }
 }
 
-// ── GitHub App helper ──────────────────────────────────────────────────
+// ── Official GitHub App only ───────────────────────────────────────────
 
-async function wizardGithubApp(rl: Rl, cfg: Config): Promise<void> {
-  tip("Create: https://github.com/settings/apps/new")
-  tip("  Permissions: Contents R/W, Pull requests R/W, Metadata R")
-  tip("  Webhook: can stay inactive for self-hosted dogfood")
-  tip("  Generate private key → .pem download")
-  tip("  Install app on the target repo/org → copy Installation ID")
-  tip("  Manifest sample: docs/github-app.manifest.json")
+async function wizardOfficialGithubApp(rl: Rl, cfg: Config): Promise<void> {
+  const appId = OFFICIAL_GITHUB_APP.app_id
+  const slug = OFFICIAL_GITHUB_APP.app_slug
+  const keyPath = path.resolve(cfg.github.private_key_path ?? defaultPrivateKeyPath())
 
-  const app_id = await ask(rl, "GitHub App ID", {
-    default: cfg.github.app_id ?? "",
-    required: true,
-  })
-  const installation_id = await ask(rl, "Installation ID", {
-    default: cfg.github.installation_id ?? "",
-    required: true,
-  })
-  const app_slug = await ask(rl, "App slug (optional, e.g. replacemebott)", {
-    default: cfg.github.app_slug ?? "",
-    required: false,
-  })
+  tip(`App: ${OFFICIAL_GITHUB_APP.html_url}`)
+  tip("1. Open the install page and grant access to the repos ReplaceMe will push to.")
+  tip("2. This machine needs the official App private key (operator) at:")
+  tip(`   ${keyPath}`)
+  tip("   (shipped only to operators — never commit; env GITHUB_APP_PRIVATE_KEY also works later)")
 
-  const keyDefault = cfg.github.private_key_path ?? defaultPrivateKeyPath()
-  const keyPath = path.resolve(expandHome(await ask(rl, "Private key PEM path", { default: keyDefault })))
-
-  let needPem = !fs.existsSync(keyPath)
-  if (fs.existsSync(keyPath)) {
-    needPem = !(await yn(rl, `PEM exists at ${keyPath} — keep it?`, true))
-  }
-  if (needPem) {
-    tip("Paste full PEM including BEGIN/END lines.")
-    tip("Then type a line with only: END")
-    const lines: string[] = []
-    for (;;) {
-      const line = await rl.question("")
-      if (line.trim() === "END") break
-      lines.push(line)
+  if (await yn(rl, "Open official install page in the browser?", true)) {
+    try {
+      spawnSync("xdg-open", [officialInstallUrl()], { stdio: "ignore" })
+      ok(`opened ${OFFICIAL_GITHUB_APP.install_url}`)
+    } catch {
+      tip(`Open manually: ${OFFICIAL_GITHUB_APP.install_url}`)
     }
-    writePrivateKeyPem(keyPath, lines.join("\n"))
-    ok(`wrote ${keyPath}`)
   }
 
-  const next: ConfigInput = {
+  let installation_id = cfg.github.installation_id ?? ""
+
+  // Auto-detect installations when operator PEM is present
+  if (fs.existsSync(keyPath)) {
+    ok(`found App private key at ${keyPath}`)
+    try {
+      const installs = await listAppInstallations({
+        app_id: appId,
+        private_key_path: keyPath,
+      })
+      if (installs.length === 0) {
+        warn("App has no installations yet — finish Install in the browser, then continue")
+        await ask(rl, "Press Enter after installing", { default: "", required: false })
+        const again = await listAppInstallations({ app_id: appId, private_key_path: keyPath })
+        if (again.length === 0) warn("still no installations")
+        else {
+          console.log("  installations:")
+          for (const i of again) console.log(`    - ${i.id}  @${i.account}`)
+          installation_id =
+            again.length === 1
+              ? again[0]!.id
+              : await ask(rl, "Installation ID", {
+                  default: again[0]?.id ?? "",
+                  required: true,
+                })
+        }
+      } else {
+        console.log("  installations:")
+        for (const i of installs) console.log(`    - ${i.id}  @${i.account}`)
+        installation_id =
+          installs.length === 1
+            ? installs[0]!.id
+            : await ask(rl, "Installation ID", {
+                default: cfg.github.installation_id ?? installs[0]?.id ?? "",
+                required: true,
+              })
+        if (installs.length === 1) ok(`using installation ${installation_id} (@${installs[0]!.account})`)
+      }
+    } catch (e) {
+      warn(`could not list installations: ${e instanceof Error ? e.message : e}`)
+    }
+  } else {
+    warn(`no private key at ${keyPath}`)
+    tip("Operators: place the official App PEM there (mode 0600).")
+    tip("Without it, installation tokens cannot be minted on this machine.")
+  }
+
+  if (!installation_id) {
+    tip("Find Installation ID in the URL after install:")
+    tip("  github.com/settings/installations/<ID>")
+    tip("  or org → Settings → GitHub Apps → Configure → URL")
+    installation_id = await ask(rl, "Installation ID", {
+      default: cfg.github.installation_id ?? "",
+      required: true,
+    })
+  }
+
+  writeConfig({
     ...cfg,
     github: {
       auth: "app",
-      app_id,
+      app_id: appId,
+      client_id: OFFICIAL_GITHUB_APP.client_id,
+      app_slug: slug,
       installation_id,
       private_key_path: keyPath,
-      app_slug: app_slug || cfg.github.app_slug,
-      client_id: cfg.github.client_id,
     },
-  }
-  writeConfig(next)
-  ok("github.auth=app saved")
+  })
+  ok(`github.auth=app · official app ${slug} · installation ${installation_id}`)
 
-  if (await yn(rl, "Mint installation token and list repos?", true)) {
+  if (fs.existsSync(keyPath) && (await yn(rl, "Test installation token + list repos?", true))) {
     try {
       const appCfg: GitHubAppConfig = {
-        app_id,
+        app_id: appId,
         installation_id,
         private_key_path: keyPath,
       }
@@ -488,7 +529,7 @@ async function wizardGithubApp(rl: Rl, cfg: Config): Promise<void> {
       const repos = await listInstallationRepos(tok.token)
       console.log(`  repos (${repos.length}):`)
       for (const r of repos.slice(0, 12)) console.log(`    - ${r.full_name}`)
-      if (repos.length === 0) warn("no repos — install the App on a repository")
+      if (repos.length === 0) warn("no repos visible — re-configure App install repository access")
     } catch (e) {
       warn(String(e instanceof Error ? e.message : e))
     }
