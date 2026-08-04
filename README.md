@@ -1,90 +1,83 @@
 # ReplaceMe
 
-Open-source **task lifecycle teammate** (*replace me*): assign a Jira issue to a **bot account** like a human. It plans, waits for your approval, implements via [OpenCode](https://opencode.ai), runs tests, opens a PR, and posts a **human-style review**. You merge.
+Open-source **task lifecycle teammate** (*replace me*): assign a Jira issue to a bot like a human. It plans, waits for your approval, implements via [OpenCode](https://opencode.ai), runs tests, opens a PR (GitHub App), and posts a human-style review. **You merge.**
 
 You stop copy-pasting tickets into a chat.
 
-> Name is a placeholder until launch.
-
-## Status
-
-**Phase 0 + Jira comment bot.** TypeScript vertical slice (T1–T11) plus primary UX: **Jira comments only**. Terminal is setup (`auth` + `serve`), not the daily driver. See [docs/eng-plan.md](docs/eng-plan.md).
-
-## Docs
-
-| Doc | What |
-|-----|------|
-| [docs/design-office-hours.md](docs/design-office-hours.md) | Problem, wedge, product decisions |
-| [docs/eng-plan.md](docs/eng-plan.md) | Architecture, FSM, modules, tasks |
-| [docs/tasks-eng-review.jsonl](docs/tasks-eng-review.jsonl) | Machine-readable eng tasks |
-
-## How you work (daily)
-
-1. Create a **bot** Atlassian + GitHub user (not your personal account) — see [docs/bot-lifecycle.md](docs/bot-lifecycle.md).
-2. Leave `replaceme serve` running (authenticated as the bot).
-3. **Assign** the Jira issue to the bot (like a teammate).
-4. Approve the plan and control the run from Jira comments:
-
-```
-rm plan       # (optional if auto_plan_on_assign) draft plan + test plan
-rm approve    # implement → test → PR → written PR review → Jira In Review
-rm reject     # cancel
-rm status     # state + PR url
-rm resume     # continue after a failure
-rm stop       # cancel when possible
-```
-
-**Human keeps:** plan approval + merge. **Bot owns:** implement, test, PR, review write-up.
-
-## Setup (once)
+## Quick start
 
 ```bash
+git clone https://github.com/Tuntii/ReplaceMe.git
+cd ReplaceMe
 pnpm install
-pnpm replaceme setup    # config.toml + API token + connection test
+pnpm replaceme setup    # full interactive wizard
+pnpm replaceme doctor
 pnpm replaceme serve    # leave running
 ```
 
-`setup` asks for site, email, project key, repo path, status name, then stores the
-Jira API token in the OS keychain (create one at
-https://id.atlassian.com/manage-profile/security/api-tokens).
+Then in Jira: assign an issue to the bot → comment `rm approve` after the plan looks good.
 
-Requires: Node 22+, `git`, `gh`, `opencode` on PATH, Jira Cloud API token.
+**Full guide:** [docs/SETUP.md](docs/SETUP.md)
 
-On each issue that is **assigned to you** and not Done, post `rm plan` in a comment.
+## Daily commands (Jira comments)
 
-## Architecture (short)
+```
+rm plan       # draft plan (optional if auto_plan_on_assign)
+rm approve    # implement → test → PR → review → Jira In Review
+rm reject     # cancel
+rm status     # state + PR url
+rm resume     # continue after failure
+rm stop       # cancel when possible
+```
 
-- **Surface:** Jira issue comments (`rm …`)
-- **Daemon:** `replaceme serve` polls assigned open issues
-- **Orchestrator:** FSM (plan gate → worker → PR → Jira)
-- **Worker:** `opencode run --auto --dir <worktree>`
-- **VCS:** git worktree per run + `gh pr create`
-- **Secrets:** OS keychain (or `JIRA_API_TOKEN`)
-- **Store:** `~/.replaceme/runs/`, `cursor.json` for comment watermarks
+## CLI
 
-Merge stays human. WIP = 1.
+```
+replaceme setup          # comprehensive OSS wizard
+replaceme auth-jira      # Atlassian OAuth app (recommended)
+replaceme auth-github    # GitHub App credentials
+replaceme auth           # Jira API token fallback
+replaceme doctor         # health check
+replaceme serve          # daemon
+```
 
-## Threat model (sketch)
+## Architecture
 
-- Automates code + PR + Jira after **one** plan approval (`rm approve`); **merge stays human**
-- API tokens never in git; keychain or env only
-- Only comments from the configured operator email are executed (when Jira exposes email); issues are already limited to assignee = you
-- Bot replies are tagged `[replaceme]` and never re-parsed as commands
-- `--auto` on OpenCode can approve tool use — only run on trusted repos/plans
-- Logs must redact tokens
+| Piece | Role |
+|-------|------|
+| Jira comments / assign | Primary UX |
+| `replaceme serve` | Local daemon (poll) |
+| OpenCode | Coding worker |
+| GitHub App | Push + PR as `app[bot]` |
+| Human | Plan gate + merge |
+
+See [docs/bot-lifecycle.md](docs/bot-lifecycle.md) and [docs/eng-plan.md](docs/eng-plan.md).
+
+## Requirements
+
+- Node 22+, pnpm, git, [gh](https://cli.github.com/), [OpenCode](https://opencode.ai)
+- Jira Cloud + GitHub repo
+
+Secrets: OS keychain + `~/.replaceme/` (never commit).
 
 ## Develop
 
 ```bash
-cd ReplaceMe
-pnpm install
 pnpm test
 pnpm typecheck
 pnpm replaceme --help
 ```
 
-Debug CLI (optional): `sync`, `next`, `plan`, `approve`, `run`, `standup` — same FSM as the bot.
+## Docs
+
+| Doc | What |
+|-----|------|
+| [docs/SETUP.md](docs/SETUP.md) | **Start here** — wizard + auth |
+| [docs/bot-lifecycle.md](docs/bot-lifecycle.md) | Product model |
+| [docs/github-app-setup.md](docs/github-app-setup.md) | GitHub App |
+| [docs/jira-app-setup.md](docs/jira-app-setup.md) | Jira OAuth |
+| [docs/eng-plan.md](docs/eng-plan.md) | Engineering plan |
 
 ## License
 
-MIT (planned).
+MIT

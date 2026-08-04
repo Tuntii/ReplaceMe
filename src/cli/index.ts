@@ -31,18 +31,18 @@ Jira comments:
 
   rm approve → implement → test → PR → human-style review → Jira In Review
 
-Setup:
-  replaceme setup             Bot/personal wizard
-  replaceme auth-jira         Atlassian OAuth app (3LO) — preferred
+Setup (open source):
+  replaceme setup             Full wizard — start here (docs/SETUP.md)
+  replaceme auth-jira         Atlassian OAuth app (3LO)
   replaceme auth-github       GitHub App PEM + ids
   replaceme doctor            Health check
-  replaceme auth              Jira API token only (fallback)
+  replaceme auth              Jira API token fallback
   replaceme serve             Daemon (leave running)
 
 Debug: sync | next | standup | plan | approve | run | resume
 
 Config: ~/.replaceme/config.toml
-Docs:   docs/bot-lifecycle.md
+Docs:   docs/SETUP.md
 `
 
 function requireRun(key: string | undefined): Run {
