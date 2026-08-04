@@ -1,25 +1,51 @@
 import { describe, expect, it } from "vitest"
 import type { Ticket } from "../domain/types.js"
-import { renderPlan } from "./template.js"
+import { draftSteps, extractStepsFromDescription, renderPlan } from "./template.js"
+
+const base = (over: Partial<Ticket> = {}): Ticket => ({
+  key: "AB-7",
+  summary: "Fix the login redirect",
+  description: "It is broken",
+  status: "To Do",
+  url: "https://x/browse/AB-7",
+  order: 0,
+  ...over,
+})
 
 describe("renderPlan", () => {
-  it("includes key, summary, description, and branch constraint", () => {
-    const t: Ticket = {
-      key: "AB-7",
-      summary: "Fix the thing",
-      description: "It is broken",
-      status: "To Do",
-      url: "https://x/browse/AB-7",
-      order: 0,
-    }
-    const md = renderPlan(t)
-    expect(md).toContain("# AB-7 — Fix the thing")
+  it("includes key, summary, description, and ticket-specific steps", () => {
+    const md = renderPlan(base())
+    expect(md).toContain("# AB-7 — Fix the login redirect")
     expect(md).toContain("It is broken")
     expect(md).toContain("replaceme/AB-7")
+    expect(md).toContain("Fix the login redirect")
+    expect(md).not.toContain("step 1")
   })
 
   it("marks empty descriptions", () => {
-    const t: Ticket = { key: "AB-8", summary: "s", description: "", status: "", url: "", order: 0 }
-    expect(renderPlan(t)).toContain("_no description_")
+    const md = renderPlan(base({ description: "", summary: "s" }))
+    expect(md).toContain("(no description on the Jira issue)")
+    expect(md).toContain("Implement: s")
+  })
+})
+
+describe("extractStepsFromDescription", () => {
+  it("pulls bullet lines", () => {
+    expect(
+      extractStepsFromDescription("- add auth\n- wire tests\n\nnotes"),
+    ).toEqual(["add auth", "wire tests"])
+  })
+})
+
+describe("draftSteps", () => {
+  it("uses description bullets when present", () => {
+    expect(
+      draftSteps(base({ description: "1. do A\n2. do B" })),
+    ).toEqual(["do A", "do B"])
+  })
+
+  it("falls back to summary-based steps", () => {
+    const steps = draftSteps(base({ description: "" }))
+    expect(steps[0]).toContain("Fix the login redirect")
   })
 })

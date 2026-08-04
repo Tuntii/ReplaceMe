@@ -1,0 +1,107 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Config } from "../config/load.js"
+import type { Ticket } from "../domain/types.js"
+import { loadRun } from "../store/runs.js"
+import { bodyToText } from "../jira/adf.js"
+import { handleCommand, type HandlerCtx } from "./handlers.js"
+import { isBotMessage } from "./protocol.js"
+
+const ticket: Ticket = {
+  key: "AB-1",
+  summary: "fix login",
+  description: "desc",
+  status: "To Do",
+  url: "https://x.atlassian.net/browse/AB-1",
+  order: 0,
+}
+
+const cfg: Config = {
+  site: "https://x.atlassian.net",
+  email: "bot@x.com",
+  operator_email: "me@x.com",
+  project: "AB",
+  repo: "/tmp/repo",
+  base_branch: "main",
+  opencode_bin: "opencode",
+  poll_interval_sec: 15,
+  plan_ai: false,
+  auto_plan_on_assign: true,
+  run_tests: true,
+  auto_review: true,
+  identity: { display_name: "ReplaceMe", mode: "bot" },
+  github: { auth: "app", app_id: "1", installation_id: "2" },
+  jira: { auth: "token" },
+  status: { in_review: "In Review" },
+}
+
+let tmp: string
+const comments: unknown[] = []
+
+beforeEach(() => {
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), "replaceme-bot-"))
+  process.env.REPLACEME_HOME = tmp
+  comments.length = 0
+})
+
+afterEach(() => {
+  fs.rmSync(tmp, { recursive: true, force: true })
+  delete process.env.REPLACEME_HOME
+  vi.restoreAllMocks()
+})
+
+function flatComments(): string[] {
+  return comments.map((c) => (typeof c === "string" ? c : bodyToText(c)))
+}
+
+function ctx(): HandlerCtx {
+  return {
+    cfg,
+    client: {
+      myOpenIssues: vi.fn(async () => [ticket]),
+      getIssue: vi.fn(async () => ticket),
+      listComments: vi.fn(async () => []),
+      addComment: vi.fn(async (_k, body) => {
+        comments.push(body)
+      }),
+      transitionTo: vi.fn(async () => {}),
+    },
+    log: () => {},
+  }
+}
+
+describe("handleCommand plan", () => {
+  it("writes plan and posts pretty ADF comment", async () => {
+    await handleCommand(ctx(), ticket, "plan")
+    const run = loadRun("AB-1")
+    expect(run?.state).toBe("awaiting_approval")
+    expect(run?.planPath).toBeTruthy()
+    const flat = flatComments()[0]!
+    expect(isBotMessage(flat)).toBe(true)
+    expect(flat).toContain("rm approve")
+    expect(flat).toContain("fix login")
+    expect(comments[0]).toMatchObject({ type: "doc", version: 1 })
+  })
+})
+
+describe("handleCommand status", () => {
+  it("reports state", async () => {
+    await handleCommand(ctx(), ticket, "status")
+    const flat = flatComments()[0]!
+    expect(flat).toContain("synced")
+    expect(isBotMessage(flat)).toBe(true)
+  })
+})
+
+describe("handleCommand reject", () => {
+  it("cancels from awaiting_approval", async () => {
+    const c = ctx()
+    await handleCommand(c, ticket, "plan")
+    comments.length = 0
+    await handleCommand(c, ticket, "reject")
+    expect(loadRun("AB-1")?.state).toBe("cancelled")
+    expect(flatComments()[0]).toContain("cancelled")
+  })
+})

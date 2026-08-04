@@ -1,7 +1,7 @@
 {
   "name": "replaceme",
   "version": "0.0.1",
-  "description": "Task lifecycle orchestrator: Jira sprint → plan gate → OpenCode → PR",
+  "description": "Jira comment bot: plan gate → OpenCode → PR (terminal is setup only)",
   "type": "module",
   "bin": {
     "replaceme": "./dist/index.js"

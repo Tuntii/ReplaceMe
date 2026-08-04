@@ -12,13 +12,24 @@ const ticket: Ticket = {
 }
 
 describe("fsm", () => {
-  it("walks the happy path", () => {
+  it("walks the happy path (implement → test → PR → review → jira)", () => {
     let r = newRun(ticket)
-    for (const e of ["plan", "plan_ready", "approve", "run", "worker_ok", "pushed", "jira_update"] as const) {
+    for (const e of [
+      "plan",
+      "plan_ready",
+      "approve",
+      "run",
+      "worker_ok",
+      "tests_ok",
+      "pushed",
+      "review",
+      "review_ok",
+      "jira_update",
+    ] as const) {
       r = transition(r, e)
     }
     expect(r.state).toBe("jira_updated")
-    expect(r.history).toHaveLength(7)
+    expect(r.history).toHaveLength(10)
   })
 
   it("rejects illegal transitions", () => {
@@ -34,6 +45,13 @@ describe("fsm", () => {
     r = transition(r, "plan_ready")
     r = transition(r, "reject")
     expect(r.state).toBe("cancelled")
+  })
+
+  it("reject cancels from synced and approved (bot stop)", () => {
+    expect(transition(newRun(ticket), "reject").state).toBe("cancelled")
+    let r = newRun(ticket)
+    for (const e of ["plan", "plan_ready", "approve"] as const) r = transition(r, e)
+    expect(transition(r, "reject").state).toBe("cancelled")
   })
 
   it("fail records origin, resume returns to it", () => {

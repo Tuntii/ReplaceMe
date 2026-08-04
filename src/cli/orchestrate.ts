@@ -1,15 +1,20 @@
 import type { Config } from "../config/load.js"
 import type { Run } from "../domain/types.js"
 import { transition } from "../fsm/machine.js"
+import type { TestResult } from "../worker/test-runner.js"
+import type { ReviewDraft } from "../review/draft.js"
 
 /** Side-effecting steps, injectable for tests. */
 export interface RunDeps {
   ensureWorktree(repo: string, key: string, base: string): string
   runWorker(dir: string, run: Run): Promise<void>
+  runTests(dir: string, run: Run): TestResult
   hasNewCommits(dir: string, base: string): boolean
-  push(dir: string): void
-  prView(dir: string): string | undefined
-  prCreate(dir: string, title: string, body: string): string
+  push(dir: string): void | Promise<void>
+  prView(dir: string): string | undefined | Promise<string | undefined>
+  prCreate(dir: string, title: string, body: string): string | Promise<string>
+  draftReview(run: Run): ReviewDraft
+  prReview(dir: string, body: string, event: ReviewDraft["event"]): void | Promise<void>
   jiraComment(key: string, text: string): Promise<void>
   jiraTransition(key: string, statusName: string): Promise<void>
   save(run: Run): void
@@ -17,9 +22,7 @@ export interface RunDeps {
 }
 
 /**
- * Drive a run from its current state to jira_updated (or failed).
- * Handles both `run` (from approved) and `resume` (from failed / pr_open):
- * the loop dispatches purely on state, so resuming is just re-entering.
+ * Drive a run from its current state through test → PR → review → jira_updated.
  */
 export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise<Run> {
   const step = (r: Run, event: Parameters<typeof transition>[1], error?: string): Run => {
@@ -49,13 +52,54 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
         break
       }
 
+      case "testing": {
+        const dir = run.worktree!
+        if (!cfg.run_tests) {
+          run = { ...run, testSummary: "SKIP: run_tests=false in config" }
+          deps.save(run)
+          run = step(run, "tests_ok")
+          break
+        }
+        try {
+          const result = deps.runTests(dir, run)
+          run = { ...run, testSummary: result.summary }
+          deps.save(run)
+          if (!result.ok) {
+            return step(run, "fail", `tests failed: ${result.summary.slice(0, 500)}`)
+          }
+          run = step(run, "tests_ok")
+        } catch (e) {
+          return step(run, "fail", String(e instanceof Error ? e.message : e))
+        }
+        break
+      }
+
       case "pushing": {
         const dir = run.worktree!
         try {
-          deps.push(dir)
+          await deps.push(dir)
+          const name = cfg.identity.display_name
+          const existing = await deps.prView(dir)
           const url =
-            deps.prView(dir) ??
-            deps.prCreate(dir, `${run.key}: ${run.ticket.summary}`, `Closes ${run.ticket.url}\n\nAutomated by replaceme; plan approved by human. Merge stays human.`)
+            existing ??
+            (await deps.prCreate(
+              dir,
+              `${run.key}: ${run.ticket.summary}`,
+              [
+                `Closes ${run.ticket.url}`,
+                ``,
+                `## ${name}`,
+                `Automated task lifecycle: plan (human-approved) → implement → test → review.`,
+                cfg.github.auth === "app"
+                  ? `Auth: GitHub App (\`${cfg.github.app_slug ?? "app"}\`).`
+                  : `Auth: gh/PAT.`,
+                `**Merge stays human.**`,
+                ``,
+                run.testSummary ? `### Tests\n${run.testSummary}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n"),
+            ))
           run = { ...run, prUrl: url }
           run = step(run, "pushed")
         } catch (e) {
@@ -65,13 +109,46 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
       }
 
       case "pr_open": {
-        // Jira partial failure keeps us in pr_open; resume retries only this step.
+        if (!cfg.auto_review) {
+          // skip review state machine: jump via synthetic path
+          run = step(run, "review")
+          run = { ...run, reviewBody: "(auto_review=false)" }
+          deps.save(run)
+          run = step(run, "review_ok")
+          break
+        }
+        run = step(run, "review")
+        break
+      }
+
+      case "reviewing": {
+        const dir = run.worktree!
         try {
-          await deps.jiraComment(run.key, `PR: ${run.prUrl}`)
+          const draft = deps.draftReview(run)
+          await deps.prReview(dir, draft.body, draft.event)
+          run = { ...run, reviewBody: draft.body }
+          deps.save(run)
+          run = step(run, "review_ok")
+        } catch (e) {
+          return step(run, "fail", `review failed: ${e instanceof Error ? e.message : e}`)
+        }
+        break
+      }
+
+      case "reviewed": {
+        try {
+          const name = cfg.identity.display_name
+          await deps.jiraComment(
+            run.key,
+            `[replaceme] PR + review ready\n${run.prUrl}\n\n${name} posted a human-style PR review. **Merge stays human.**`,
+          )
           await deps.jiraTransition(run.key, cfg.status.in_review)
           run = step(run, "jira_update")
         } catch (e) {
-          run = { ...run, error: `PR open at ${run.prUrl}; jira update failed: ${String(e instanceof Error ? e.message : e)} — \`replaceme resume ${run.key}\`` }
+          run = {
+            ...run,
+            error: `PR/review done at ${run.prUrl}; jira update failed: ${String(e instanceof Error ? e.message : e)} — reply \`rm resume\``,
+          }
           deps.save(run)
           return run
         }

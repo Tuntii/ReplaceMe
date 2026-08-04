@@ -37,7 +37,7 @@ Status quo (stated): **manual Jira + OpenCode chat**. No durable glue.
 | **Primary operator (v0)** | Solo dev (dogfood) |
 | **Tracker (v0)** | Jira Cloud |
 | **Coding core** | OpenCode as **worker** (spawn/API), not forked |
-| **Product shape** | **Daemon + TUI** (board-native daily driver) |
+| **Product shape** | **Jira comment bot + silent daemon** (board-native; no daily terminal) |
 | **Wedge loop** | **Sprint loop** (not single-ticket only) |
 | **Human gate** | Approve **plan** once → autonomous through PR; **merge** stays human |
 
@@ -198,10 +198,15 @@ TUI/daemon can land immediately after slice proves the loop, not before first gr
 | Tracker | Jira Cloud first |
 | OpenCode role | Orchestrator + worker (no fork) |
 | Status quo replaced | Manual Jira + OpenCode chat |
-| Operator | Solo dogfood |
-| Human gate | Plan approve → auto to PR; merge human |
-| Surface (target) | Daemon + TUI (CLI phase-0 OK) |
-| Name | ReplaceMe placeholder |
+| Primary UX (2026-08-04) | Jira comments only (`rm plan` / `rm approve`); terminal is setup (`auth` + `serve`), not daily driver |
+| Approve semantics | `rm approve` = plan gate + implement + test + PR + review (one step) |
+| Operator | Human approves plan + merges; **bot** is a dedicated Jira/GitHub identity |
+| Assignment | Assign issue to bot like a teammate; `auto_plan_on_assign` drafts plan |
+| Lifecycle | plan → approve → implement → **test** → PR → **human-style review** → human merge |
+| Human gate | Plan approve + merge; bot never merges |
+| Surface (target) | Jira-native bot (comments); TUI optional |
+| Name | ReplaceMe = *replace me* (teammate, not personal macro) |
+| Spec | `docs/bot-lifecycle.md` |
 
 ---
 

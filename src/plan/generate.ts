@@ -6,13 +6,29 @@ import { logsDir, plansDir } from "../store/runs.js"
 import { runOpencode } from "../worker/opencode.js"
 import { renderPlan } from "./template.js"
 
-/** Write the plan template; optionally let opencode refine it in place. */
+/**
+ * Always rewrite the plan from the current ticket snapshot.
+ * Optional AI pass refines steps against the real repo.
+ */
 export async function generatePlan(run: Run, cfg: Config, opts: { ai: boolean }): Promise<string> {
   fs.mkdirSync(plansDir(), { recursive: true })
   const file = path.join(plansDir(), `${run.key}.md`)
-  if (!fs.existsSync(file)) fs.writeFileSync(file, renderPlan(run.ticket))
+  fs.writeFileSync(file, renderPlan(run.ticket))
   if (opts.ai) {
-    const prompt = `Read the repository and rewrite the plan file at ${file} for Jira ticket ${run.key} ("${run.ticket.summary}"). Replace the placeholder steps with concrete, minimal implementation steps referencing real files. Keep the same markdown structure. Only edit that file.`
+    const desc = (run.ticket.description || "").slice(0, 2000)
+    const prompt = `You are drafting an implementation plan for a coding agent working in THIS repository (inspect files first).
+
+Ticket: ${run.key}
+Summary: ${run.ticket.summary}
+Description:
+${desc || "(none)"}
+
+Rewrite the plan file at ${file}:
+- Inspect the repo (it may be nearly empty — that is fine).
+- Propose concrete steps with real paths you will create or edit (e.g. index.html).
+- Keep markdown sections: Goal, Context, Plan (checkboxes), Constraints.
+- Stay within the ticket scope. Minimal viable delivery.
+Only edit that plan file.`
     await runOpencode(cfg.opencode_bin, cfg.repo, prompt, path.join(logsDir(), `${run.key}-plan.log`))
   }
   return file

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="ReplaceMe cycle">
+  <!-- Alternate mark: interlocking diamond cycle (handoff / replace) -->
+  <rect width="128" height="128" fill="#161411"/>
+  <g transform="translate(64 64) rotate(-18)">
+    <!-- Wireframe diamond (human / board) -->
+    <path
+      d="M -36 0 L 0 -36 L 36 0 L 0 36 Z
+         M -18 0 L 0 -18 L 18 0 L 0 18 Z"
+      fill="none"
+      stroke="#A67C52"
+      stroke-width="1.5"
+      opacity="0.85"
+    />
+    <!-- Solid chevron / arrow mass (bot takes the work) -->
+    <path
+      d="M -8 22
+         L 8 22
+         L 8 4
+         L 28 4
+         L 0 -28
+         L -28 4
+         L -8 4
+         Z"
+      fill="#C4783A"
+      transform="translate(10 -4) scale(0.92)"
+    />
+  </g>
+</svg>

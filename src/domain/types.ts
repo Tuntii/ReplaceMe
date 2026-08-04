@@ -4,8 +4,11 @@ export type RunState =
   | "awaiting_approval"
   | "approved"
   | "running_worker"
+  | "testing"
   | "pushing"
   | "pr_open"
+  | "reviewing"
+  | "reviewed"
   | "jira_updated"
   | "failed"
   | "cancelled"
@@ -17,7 +20,10 @@ export type RunEvent =
   | "reject"
   | "run"
   | "worker_ok"
+  | "tests_ok"
   | "pushed"
+  | "review"
+  | "review_ok"
   | "jira_update"
   | "fail"
   | "resume"
@@ -32,6 +38,8 @@ export interface Ticket {
   url: string
   /** position in the sync result — Jira rank order */
   order: number
+  issueType?: string
+  priority?: string
 }
 
 export interface HistoryEntry {
@@ -49,6 +57,10 @@ export interface Run {
   branch?: string
   worktree?: string
   prUrl?: string
+  /** last test command output summary */
+  testSummary?: string
+  /** last PR review body (markdown) */
+  reviewBody?: string
   error?: string
   /** state to return to on `resume` after a failure */
   failedFrom?: RunState

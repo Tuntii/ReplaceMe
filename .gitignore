@@ -7,3 +7,9 @@ dist/
 .replaceme-wt/
 coverage/
 .turbo/
+
+# secrets / local runtime (never commit)
+*.pem
+*.key
+.replaceme/
+credentials*

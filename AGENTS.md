@@ -12,11 +12,15 @@
 - Tokens only via OS keychain / env — never commit secrets
 - WIP=1 until plan says otherwise
 - Prefer smallest vertical slice that dogfoods the loop
+- **Primary UX is Jira** (assign bot + `rm plan` / `rm approve`); terminal is `setup` / `serve` only
+- Bot should be a **dedicated** Jira + GitHub identity; human approves plan and merges
+- Lifecycle: plan → approve → implement → **test** → PR → **review write-up** → human merge
+- Spec: `docs/bot-lifecycle.md`
 
 ## Layout
 
 ```
-src/cli domain fsm store jira git worker plan secrets config
+src/cli bot domain fsm store jira git worker plan secrets config
 ```
 
 ## Verify

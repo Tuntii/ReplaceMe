@@ -1,46 +1,60 @@
 #!/usr/bin/env node
 import path from "node:path"
 import readline from "node:readline/promises"
+import { serve } from "../bot/serve.js"
 import { loadConfig } from "../config/load.js"
 import { nextRun } from "../domain/policy.js"
 import { newRun, TERMINAL_STATES, type Run } from "../domain/types.js"
 import { transition } from "../fsm/machine.js"
-import { prCreate, prView } from "../git/gh.js"
-import { ensureWorktree, hasNewCommits, push } from "../git/worktree.js"
-import { jiraClient } from "../jira/client.js"
+import { ensureWorktree, hasNewCommits } from "../git/worktree.js"
+import { createGithubVcs } from "../github/vcs.js"
+import { createJiraClient } from "../jira/session.js"
 import { generatePlan } from "../plan/generate.js"
-import { getJiraToken, setJiraToken } from "../secrets/keychain.js"
+import { draftPrReview } from "../review/draft.js"
+import { setJiraToken } from "../secrets/keychain.js"
+import { runAuthJira } from "./auth-jira.js"
 import { acquireLock, releaseLock } from "../store/lock.js"
 import { listRuns, loadRun, logsDir, saveRun } from "../store/runs.js"
 import { runOpencode } from "../worker/opencode.js"
+import { runProjectTests } from "../worker/test-runner.js"
 import { orchestrate, type RunDeps } from "./orchestrate.js"
+import { runAuthGithub } from "./auth-github.js"
+import { printDoctor, runDoctor } from "./doctor.js"
+import { runSetup } from "./setup.js"
 
-const HELP = `replaceme — Jira sprint lifecycle orchestrator (OpenCode worker)
+const HELP = `replaceme — bot teammate for Jira task lifecycle
 
-Usage:
-  replaceme auth              Store Jira API token in OS keychain
-  replaceme sync              Pull assigned open issues into local runs
-  replaceme next              Show the next ticket (WIP=1)
-  replaceme plan KEY [--ai]   Draft plan (template; --ai refines via opencode)
-  replaceme approve KEY       Approve plan (human gate)
-  replaceme reject KEY        Reject plan
-  replaceme run KEY           Worktree → opencode --auto → push → PR → Jira
-  replaceme resume KEY        Continue after a failure
-  replaceme standup           Session summary
+Assign issues to the bot. Human approves plan + merges.
 
-Config: ~/.replaceme/config.toml   Docs: docs/eng-plan.md
+Jira comments:
+  rm plan | rm approve | rm reject | rm status | rm resume | rm stop
+
+  rm approve → implement → test → PR → human-style review → Jira In Review
+
+Setup:
+  replaceme setup             Bot/personal wizard
+  replaceme auth-jira         Atlassian OAuth app (3LO) — preferred
+  replaceme auth-github       GitHub App PEM + ids
+  replaceme doctor            Health check
+  replaceme auth              Jira API token only (fallback)
+  replaceme serve             Daemon (leave running)
+
+Debug: sync | next | standup | plan | approve | run | resume
+
+Config: ~/.replaceme/config.toml
+Docs:   docs/bot-lifecycle.md
 `
 
 function requireRun(key: string | undefined): Run {
   if (!key) throw new Error("usage: replaceme <command> KEY")
   const run = loadRun(key)
-  if (!run) throw new Error(`no run for ${key} — did you \`replaceme sync\`?`)
+  if (!run) throw new Error(`no run for ${key} — post \`rm plan\` on the issue (with serve running) or \`replaceme sync\``)
   return run
 }
 
 async function jira() {
   const cfg = loadConfig()
-  return { cfg, client: jiraClient({ site: cfg.site, email: cfg.email, token: await getJiraToken() }) }
+  return { cfg, client: await createJiraClient(cfg) }
 }
 
 async function cmdAuth(): Promise<void> {
@@ -50,6 +64,19 @@ async function cmdAuth(): Promise<void> {
   if (!token) throw new Error("empty token")
   await setJiraToken(token)
   console.log("token stored in OS keychain (service: replaceme)")
+  console.log("next: `replaceme setup` (if no config) then `replaceme serve`")
+}
+
+async function cmdServe(): Promise<void> {
+  const { cfg, client } = await jira()
+  const ac = new AbortController()
+  const stop = () => {
+    console.log("\nserve: shutting down…")
+    ac.abort()
+  }
+  process.on("SIGINT", stop)
+  process.on("SIGTERM", stop)
+  await serve({ cfg, client, signal: ac.signal })
 }
 
 async function cmdSync(): Promise<void> {
@@ -59,7 +86,7 @@ async function cmdSync(): Promise<void> {
   for (const t of tickets) {
     const existing = loadRun(t.key)
     if (existing) {
-      saveRun({ ...existing, ticket: t }) // refresh snapshot, never clobber FSM state
+      saveRun({ ...existing, ticket: t })
     } else {
       saveRun(newRun(t))
       created++
@@ -71,16 +98,16 @@ async function cmdSync(): Promise<void> {
 function cmdNext(): void {
   const pick = nextRun(listRuns())
   if (!pick) {
-    console.log("nothing to do — sprint empty or all done. `replaceme sync` to refresh.")
+    console.log("nothing to do — sprint empty or all done. Post `rm plan` on a Jira issue (serve running).")
     return
   }
   console.log(`${pick.key} [${pick.state}] ${pick.ticket.summary}`)
   const hint: Partial<Record<Run["state"], string>> = {
-    synced: `replaceme plan ${pick.key}`,
-    awaiting_approval: `edit ${pick.planPath} then: replaceme approve ${pick.key}`,
-    approved: `replaceme run ${pick.key}`,
-    failed: `replaceme resume ${pick.key}`,
-    pr_open: `replaceme resume ${pick.key}`,
+    synced: `on Jira: rm plan`,
+    awaiting_approval: `on Jira: rm approve  (or edit plan then approve)`,
+    approved: `on Jira: rm resume  (or serve will run after approve)`,
+    failed: `on Jira: rm resume`,
+    pr_open: `on Jira: rm resume`,
   }
   if (hint[pick.state]) console.log(`→ ${hint[pick.state]}`)
 }
@@ -94,7 +121,7 @@ async function cmdPlan(key: string | undefined, ai: boolean): Promise<void> {
     const planPath = await generatePlan(run, cfg, { ai })
     run = { ...transition(run, "plan_ready"), planPath }
     saveRun(run)
-    console.log(`plan: ${planPath}\nedit it, then: replaceme approve ${run.key}`)
+    console.log(`plan: ${planPath}\non Jira: rm approve`)
   } catch (e) {
     saveRun(transition(run, "fail", String(e instanceof Error ? e.message : e)))
     throw e
@@ -108,30 +135,38 @@ function cmdApprove(key: string | undefined, event: "approve" | "reject"): void 
     releaseLock(run.key)
     console.log(`cancelled ${run.key}`)
   } else {
-    console.log(`approved — replaceme run ${run.key}`)
+    console.log(`approved — replaceme run ${run.key}  (or post rm approve on Jira with serve)`)
   }
 }
 
 async function cmdRun(key: string | undefined): Promise<void> {
   const run = requireRun(key)
-  if (!["approved", "failed", "pr_open", "running_worker", "pushing"].includes(run.state)) {
+  if (
+    !["approved", "failed", "pr_open", "reviewing", "reviewed", "running_worker", "testing", "pushing"].includes(
+      run.state,
+    )
+  ) {
     throw new Error(`${run.key} is '${run.state}' — nothing to run/resume`)
   }
   const { cfg, client } = await jira()
   acquireLock(run.key)
+  const vcs = createGithubVcs(cfg)
   const deps: RunDeps = {
     ensureWorktree,
     runWorker: (dir, r) =>
       runOpencode(
         cfg.opencode_bin,
         dir,
-        `Implement Jira ticket ${r.key}: ${r.ticket.summary}.\nFollow the approved plan at ${r.planPath} exactly. Commit your work with clear messages. Do not push, do not merge.`,
+        `Implement Jira ticket ${r.key}: ${r.ticket.summary}.\nFollow the approved plan at ${r.planPath} exactly. Include tests if applicable. Commit your work with clear messages. Do not push, do not merge.`,
         path.join(logsDir(), `${r.key}-run.log`),
       ),
+    runTests: (dir) => runProjectTests(dir),
     hasNewCommits,
-    push,
-    prView,
-    prCreate,
+    push: (dir) => vcs.push(dir),
+    prView: (dir) => vcs.prView(dir),
+    prCreate: (dir, title, body) => vcs.prCreate(dir, title, body),
+    draftReview: (r) => draftPrReview(r, { displayName: cfg.identity.display_name }),
+    prReview: (dir, body, event) => vcs.prReview(dir, body, event),
     jiraComment: (k, text) => client.addComment(k, text),
     jiraTransition: (k, status) => client.transitionTo(k, status),
     save: saveRun,
@@ -175,8 +210,29 @@ async function main(): Promise<void> {
     case "--version":
       console.log("0.0.1")
       break
+    case "setup":
+      await runSetup()
+      break
+    case "doctor": {
+      const { checks, exitCode } = await runDoctor()
+      printDoctor(checks)
+      process.exitCode = exitCode
+      break
+    }
     case "auth":
       await cmdAuth()
+      break
+    case "auth-jira":
+    case "jira-auth":
+      await runAuthJira()
+      break
+    case "auth-github":
+    case "github-auth":
+      await runAuthGithub()
+      break
+    case "serve":
+    case "serv": // common typo
+      await cmdServe()
       break
     case "sync":
       await cmdSync()

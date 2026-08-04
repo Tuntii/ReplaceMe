@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { jiraClient, JiraAuthError } from "./client.js"
 
-const cfg = { site: "https://x.atlassian.net", email: "me@x.com", token: "t" }
+const cfg = {
+  site: "https://x.atlassian.net",
+  auth: { kind: "basic" as const, email: "me@x.com", token: "t" },
+}
 
 const searchBody = {
   issues: [
@@ -18,6 +21,40 @@ describe("jiraClient", () => {
     const tickets = await jiraClient(cfg).myOpenIssues("AB")
     expect(tickets.map((t) => t.key)).toEqual(["AB-2", "AB-1"])
     expect(tickets[0]).toMatchObject({ order: 0, description: "", url: "https://x.atlassian.net/browse/AB-2" })
+    expect(tickets[1]?.description).toBe("body")
+  })
+
+  it("flattens ADF descriptions from getIssue", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            key: "AB-1",
+            fields: {
+              summary: "s",
+              status: { name: "To Do" },
+              description: {
+                type: "doc",
+                content: [
+                  {
+                    type: "paragraph",
+                    content: [{ type: "text", text: "do the thing" }],
+                  },
+                ],
+              },
+              issuetype: { name: "Task" },
+              priority: { name: "High" },
+            },
+          }),
+          { status: 200 },
+        ),
+      ),
+    )
+    const t = await jiraClient(cfg).getIssue("AB-1")
+    expect(t.description).toBe("do the thing")
+    expect(t.issueType).toBe("Task")
+    expect(t.priority).toBe("High")
   })
 
   it("throws JiraAuthError on 401", async () => {
@@ -51,5 +88,36 @@ describe("jiraClient", () => {
       vi.fn(async () => new Response(JSON.stringify({ transitions: [{ id: "1", name: "Done", to: { name: "Done" } }] }), { status: 200 })),
     )
     await expect(jiraClient(cfg).transitionTo("AB-1", "In Review")).rejects.toThrow(/map one of \[Done\]/)
+  })
+
+  it("listComments maps authors and bodies", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            comments: [
+              {
+                id: "100",
+                body: "rm plan",
+                created: "2026-01-01T00:00:00.000Z",
+                author: { emailAddress: "me@x.com", displayName: "Me" },
+              },
+            ],
+          }),
+          { status: 200 },
+        ),
+      ),
+    )
+    const list = await jiraClient(cfg).listComments("AB-1")
+    expect(list).toEqual([
+      {
+        id: "100",
+        body: "rm plan",
+        created: "2026-01-01T00:00:00.000Z",
+        authorEmail: "me@x.com",
+        authorDisplayName: "Me",
+      },
+    ])
   })
 })

@@ -10,19 +10,25 @@
 
 ## Goal (v0 ship)
 
-Solo dogfood on **one Jira Cloud project + one git repo**:
+Solo dogfood on **one Jira Cloud project + one git repo**.
+
+**Primary UX (locked 2026-08-04):** Jira comments only. No daily terminal.
+User comments on an issue; a silent local daemon polls, runs the FSM, and replies on the same issue.
 
 ```
-replaceme sync
-replaceme next
-replaceme plan KEY      # template + optional opencode plan pass
-replaceme approve KEY   # human gate
-replaceme run KEY       # worktree → opencode run --auto → push → gh pr → jira
-replaceme resume KEY    # FSM continue
-replaceme standup
+# once: bot Jira + bot GitHub identity (see docs/bot-lifecycle.md)
+replaceme setup
+replaceme serve
+
+# daily:
+# 1) Assign Jira issue to the bot (like a human teammate)
+# 2) Bot auto-plans (or human comments rm plan)
+# 3) Human comments:
+rm approve    → implement → test → PR → human-style review → Jira In Review
+rm reject | rm status | rm resume | rm stop
 ```
 
-WIP lock = **1**. Merge stays human.
+WIP lock = **1**. Merge stays human. Spec: `docs/bot-lifecycle.md`.
 
 ---
 
@@ -43,7 +49,8 @@ WIP lock = **1**. Merge stays human.
 
 | Item | Why deferred |
 |------|----------------|
-| Daemon + TUI | After CLI dogfood (TODO) |
+| TUI board | Jira is the board; TUI optional later |
+| Jira webhooks / Forge app | Poll is enough for solo; webhook later |
 | WIP > 1 | Cost + complexity |
 | `opencode serve` attach pool | Cold start OK for solo |
 | Linear / GH Issues trackers | Jira first |
@@ -67,17 +74,20 @@ WIP lock = **1**. Merge stays human.
                     └── runs/<KEY>.json  (FSM state)
 
 ┌──────────────┐     ┌─────────────────────────────────────────┐
-│ CLI (citty)  │────▶│  fsm.transition(run, event)               │
+│ Jira comment │────▶│  bot/serve poll loop                     │
+│  (primary UX)│     │       │                                  │
+└──────────────┘     │       ▼                                  │
+                     │  bot/handlers → fsm.transition           │
+┌──────────────┐     │       │                                  │
+│ serve / auth │     │       ▼                                  │
+│ (setup only) │     │  domain types (Ticket, Plan, Run, PRRef) │
 └──────────────┘     │       │                                  │
-                     │       ▼                                  │
-                     │  domain types (Ticket, Plan, Run, PRRef) │
-                     │       │                                  │
          ┌───────────┼───────┼───────────┬────────────┐         │
          ▼           ▼       ▼           ▼            ▼         │
       jira/*      git/*   worker/*    store/*      plan/*       │
       REST        worktree opencode   JSON files   template+    │
-      transition  push     run --auto              LLM pass     │
-                  gh pr                                         │
+      comments    push     run --auto  cursor       LLM pass     │
+      transition  gh pr                                         │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -87,11 +97,14 @@ WIP lock = **1**. Merge stays human.
 replaceme/
   package.json
   src/
-    cli/index.ts          # commands
+    cli/index.ts          # auth + serve (+ debug commands)
+    bot/protocol.ts       # parse rm commands, bot reply tags
+    bot/handlers.ts       # comment → FSM / orchestrate
+    bot/serve.ts          # poll loop
+    bot/cursor.ts         # last-seen comment ids
     domain/types.ts
     domain/policy.ts      # rank, WIP=1
     fsm/machine.ts        # states + legal transitions + resume
-    fsm/machine.test.ts
     store/runs.ts
     jira/client.ts
     jira/map.ts           # status name config
@@ -308,15 +321,21 @@ User flows:
   - Files: `tsup.config.ts`, README install
   - Verify: `node dist/cli.js --help`
 
+- [x] **T12 (P0, 2026-08-04)** — Jira comment bot primary UX
+  - Surfaced by: product lock (no daily terminal)
+  - Files: `src/bot/*`, `jira/client` comments, `replaceme serve`, README/eng-plan
+  - Verify: protocol/handler/serve unit tests; `rm approve` = plan gate + run
+
 ---
 
 ## TODOS (deferred, captured)
 
-1. **Daemon + TUI** — Phase 1 daily driver; depends on T1–T10 green dogfood.  
-2. **Multi-repo / monorepo mapping** — config map Jira project/component → path; depends on single-repo dogfood.  
-3. **Distribution** — GitHub Actions release binaries/npm publish after dogfood.  
-4. **WIP=N + opencode serve pool** — only if cold start or throughput hurts.  
-5. **OAuth Jira** — if API token UX blocks others.
+1. **Jira webhooks / Forge app** — replace poll; richer in-issue UI.  
+2. **TUI** — optional; Jira is primary surface.  
+3. **Multi-repo / monorepo mapping** — config map Jira project/component → path; depends on single-repo dogfood.  
+4. **Distribution** — GitHub Actions release binaries/npm publish after dogfood.  
+5. **WIP=N + opencode serve pool** — only if cold start or throughput hurts.  
+6. **OAuth Jira** — if API token UX blocks others.
 
 ---
 

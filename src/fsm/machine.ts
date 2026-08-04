@@ -1,31 +1,32 @@
 /**
- * Run FSM (keep in sync with docs/eng-plan.md):
+ * Run FSM (keep in sync with docs/bot-lifecycle.md + eng-plan):
  *
  *   synced --plan--> planning --plan_ready--> awaiting_approval
  *   awaiting_approval --approve--> approved   --reject--> cancelled
- *   approved --run--> running_worker --worker_ok--> pushing --pushed--> pr_open
- *   pr_open --jira_update--> jira_updated (terminal)
+ *   approved --run--> running_worker --worker_ok--> testing --tests_ok--> pushing
+ *   pushing --pushed--> pr_open --review--> reviewing --review_ok--> reviewed
+ *   reviewed --jira_update--> jira_updated (terminal)
  *
- *   planning | running_worker | pushing --fail--> failed (records failedFrom)
+ *   planning | running_worker | testing | pushing | reviewing --fail--> failed
  *   failed --resume--> failedFrom
- *
- * Jira-partial after PR stays in pr_open (orchestrator retries that step).
  */
 import type { Run, RunEvent, RunState } from "../domain/types.js"
 
 const TABLE: Partial<Record<RunState, Partial<Record<RunEvent, RunState>>>> = {
-  synced: { plan: "planning" },
-  planning: { plan_ready: "awaiting_approval" },
+  synced: { plan: "planning", reject: "cancelled" },
+  planning: { plan_ready: "awaiting_approval", reject: "cancelled" },
   awaiting_approval: { approve: "approved", reject: "cancelled" },
-  // a hopeless failed run must be cancellable, or it blocks WIP=1 forever
   failed: { reject: "cancelled" },
-  approved: { run: "running_worker" },
-  running_worker: { worker_ok: "pushing" },
+  approved: { run: "running_worker", reject: "cancelled" },
+  running_worker: { worker_ok: "testing" },
+  testing: { tests_ok: "pushing" },
   pushing: { pushed: "pr_open" },
-  pr_open: { jira_update: "jira_updated" },
+  pr_open: { review: "reviewing" },
+  reviewing: { review_ok: "reviewed" },
+  reviewed: { jira_update: "jira_updated" },
 }
 
-const CAN_FAIL: RunState[] = ["planning", "running_worker", "pushing"]
+const CAN_FAIL: RunState[] = ["planning", "running_worker", "testing", "pushing", "reviewing"]
 
 export class IllegalTransition extends Error {
   constructor(run: Run, event: RunEvent) {

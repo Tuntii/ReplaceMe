@@ -1,0 +1,17 @@
+{
+  "name": "ReplaceMe",
+  "url": "https://github.com/Tuntii/ReplaceMe",
+  "hook_attributes": {
+    "url": "https://example.com/github/webhook",
+    "active": false
+  },
+  "redirect_url": "https://github.com/Tuntii/ReplaceMe",
+  "callback_urls": [],
+  "public": false,
+  "default_permissions": {
+    "contents": "write",
+    "pull_requests": "write",
+    "metadata": "read"
+  },
+  "default_events": []
+}

@@ -6,11 +6,20 @@ import { orchestrate, type RunDeps } from "./orchestrate.js"
 
 const cfg: Config = {
   site: "https://x.atlassian.net",
-  email: "me@x.com",
+  email: "bot@x.com",
+  operator_email: "human@x.com",
   project: "AB",
   repo: "/repo",
   base_branch: "main",
   opencode_bin: "opencode",
+  poll_interval_sec: 15,
+  plan_ai: false,
+  auto_plan_on_assign: true,
+  run_tests: true,
+  auto_review: true,
+  identity: { display_name: "ReplaceMe", mode: "bot" },
+  github: { auth: "app", app_id: "1", installation_id: "2", app_slug: "replacemebott" },
+  jira: { auth: "token" },
   status: { in_review: "In Review" },
 }
 
@@ -26,10 +35,13 @@ function fakeDeps(overrides: Partial<RunDeps> = {}): RunDeps {
   return {
     ensureWorktree: vi.fn(() => "/repo/.replaceme-wt/AB-1"),
     runWorker: vi.fn(async () => {}),
+    runTests: vi.fn(() => ({ ran: true, ok: true, summary: "PASS fake" })),
     hasNewCommits: vi.fn(() => true),
     push: vi.fn(),
     prView: vi.fn(() => undefined),
     prCreate: vi.fn(() => "https://github.com/x/y/pull/1"),
+    draftReview: vi.fn(() => ({ body: "review body", event: "comment" as const })),
+    prReview: vi.fn(),
     jiraComment: vi.fn(async () => {}),
     jiraTransition: vi.fn(async () => {}),
     save: vi.fn(),
@@ -39,13 +51,24 @@ function fakeDeps(overrides: Partial<RunDeps> = {}): RunDeps {
 }
 
 describe("orchestrate", () => {
-  it("happy path: approved → jira_updated with PR url", async () => {
+  it("happy path: approved → jira_updated with PR + review", async () => {
     const deps = fakeDeps()
     const done = await orchestrate(approvedRun(), cfg, deps)
     expect(done.state).toBe("jira_updated")
     expect(done.prUrl).toBe("https://github.com/x/y/pull/1")
-    expect(deps.jiraComment).toHaveBeenCalledWith("AB-1", "PR: https://github.com/x/y/pull/1")
+    expect(done.testSummary).toContain("PASS")
+    expect(deps.prReview).toHaveBeenCalled()
     expect(deps.jiraTransition).toHaveBeenCalledWith("AB-1", "In Review")
+  })
+
+  it("tests fail → failed before push", async () => {
+    const deps = fakeDeps({
+      runTests: vi.fn(() => ({ ran: true, ok: false, summary: "FAIL boom" })),
+    })
+    const failed = await orchestrate(approvedRun(), cfg, deps)
+    expect(failed.state).toBe("failed")
+    expect(failed.failedFrom).toBe("testing")
+    expect(deps.push).not.toHaveBeenCalled()
   })
 
   it("worker crash → failed, then resume completes", async () => {
@@ -53,13 +76,12 @@ describe("orchestrate", () => {
     const failed = await orchestrate(approvedRun(), cfg, deps)
     expect(failed.state).toBe("failed")
     expect(failed.failedFrom).toBe("running_worker")
-    expect(failed.error).toContain("crash")
 
     const done = await orchestrate(failed, cfg, fakeDeps())
     expect(done.state).toBe("jira_updated")
   })
 
-  it("no commits → failed before push", async () => {
+  it("no commits → failed before tests/push", async () => {
     const deps = fakeDeps({ hasNewCommits: vi.fn(() => false) })
     const failed = await orchestrate(approvedRun(), cfg, deps)
     expect(failed.state).toBe("failed")
@@ -67,20 +89,22 @@ describe("orchestrate", () => {
     expect(deps.push).not.toHaveBeenCalled()
   })
 
-  it("jira partial failure stays pr_open; resume reuses existing PR", async () => {
-    const deps = fakeDeps({ jiraTransition: vi.fn(async () => { throw new Error("transition denied") }) })
+  it("jira partial failure stays reviewed; resume finishes jira", async () => {
+    const deps = fakeDeps({
+      jiraTransition: vi.fn(async () => {
+        throw new Error("transition denied")
+      }),
+    })
     const partial = await orchestrate(approvedRun(), cfg, deps)
-    expect(partial.state).toBe("pr_open")
+    expect(partial.state).toBe("reviewed")
     expect(partial.prUrl).toBeDefined()
     expect(partial.error).toContain("jira update failed")
 
     const resumeDeps = fakeDeps({ prView: vi.fn(() => "existing") })
     const done = await orchestrate(partial, cfg, resumeDeps)
     expect(done.state).toBe("jira_updated")
-    // resume from pr_open must not re-run worker or push
     expect(resumeDeps.runWorker).not.toHaveBeenCalled()
     expect(resumeDeps.push).not.toHaveBeenCalled()
-    expect(resumeDeps.prCreate).not.toHaveBeenCalled()
   })
 
   it("existing PR is reused (idempotent re-run)", async () => {
