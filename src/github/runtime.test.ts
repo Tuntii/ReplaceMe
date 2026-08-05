@@ -7,6 +7,7 @@ const base: Config = {
   email: "bot@x.com",
   project: "AB",
   repo: "/repo",
+  github_repos: [],
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 15,

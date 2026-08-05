@@ -8,6 +8,11 @@ import {
   hasJiraOAuthSession,
   hasJiraToken,
 } from "../secrets/keychain.js"
+import {
+  hasOpencodeCredentials,
+  listOpencodeCredentials,
+  opencodeAuthPath,
+} from "../worker/opencode-auth.js"
 import { verifyGithubAppFromConfig } from "./auth-github.js"
 
 export type CheckLevel = "ok" | "warn" | "fail"
@@ -64,13 +69,40 @@ export async function runDoctor(): Promise<{ checks: Check[]; exitCode: number }
     })
   }
 
-  // Repo
-  if (!fs.existsSync(cfg.repo)) {
-    push({ name: "repo", level: "fail", detail: `path missing: ${cfg.repo}` })
-  } else if (!fs.existsSync(path.join(cfg.repo, ".git"))) {
-    push({ name: "repo", level: "fail", detail: `not a git repo: ${cfg.repo}` })
+  // Workspace (GitHub repo → managed clone)
+  if (cfg.github_repo) {
+    push({
+      name: "github-repo",
+      level: "ok",
+      detail: cfg.github_repo,
+    })
   } else {
-    push({ name: "repo", level: "ok", detail: cfg.repo })
+    push({
+      name: "github-repo",
+      level: "warn",
+      detail: "not set — re-run setup; free-form paths are legacy",
+    })
+  }
+  try {
+    const { resolveRepoPath, isGitRepo } = await import("../git/workspace.js")
+    const local = resolveRepoPath(cfg)
+    if (!fs.existsSync(local)) {
+      push({
+        name: "workspace",
+        level: "fail",
+        detail: `clone missing: ${local} — finish GitHub App install, then setup/config`,
+      })
+    } else if (!isGitRepo(local)) {
+      push({ name: "workspace", level: "fail", detail: `not a git repo: ${local}` })
+    } else {
+      push({ name: "workspace", level: "ok", detail: local })
+    }
+  } catch (e) {
+    push({
+      name: "workspace",
+      level: "fail",
+      detail: String(e instanceof Error ? e.message : e),
+    })
   }
 
   // Binaries
@@ -82,6 +114,29 @@ export async function runDoctor(): Promise<{ checks: Check[]; exitCode: number }
       detail: r.ok ? r.out : `${bin} not on PATH`,
     })
   }
+
+  // OpenCode worker credentials + model
+  const ocCreds = listOpencodeCredentials()
+  if (hasOpencodeCredentials()) {
+    push({
+      name: "opencode-auth",
+      level: "ok",
+      detail: `${ocCreds.map((c) => `${c.provider}(${c.type})`).join(", ")} · ${opencodeAuthPath()}`,
+    })
+  } else {
+    push({
+      name: "opencode-auth",
+      level: "fail",
+      detail: `no provider credentials — run \`opencode auth login\` or \`replaceme setup\` (OpenCode step). Expected ${opencodeAuthPath()}`,
+    })
+  }
+  push({
+    name: "opencode-model",
+    level: cfg.opencode_model ? "ok" : "warn",
+    detail: cfg.opencode_model
+      ? `using ${cfg.opencode_model} (opencode run -m)`
+      : "not set — OpenCode default model (set opencode_model in config or re-run setup)",
+  })
 
   // gh binary still required (CLI wrapper for PR API)
   const ghBin = sh("which", ["gh"])

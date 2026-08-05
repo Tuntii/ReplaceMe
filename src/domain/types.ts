@@ -40,6 +40,32 @@ export interface Ticket {
   order: number
   issueType?: string
   priority?: string
+  /** numeric Jira issue id (for dev-status etc.) */
+  id?: string
+  /** Jira labels */
+  labels?: string[]
+  /** Component names */
+  components?: string[]
+  /** Due date YYYY-MM-DD */
+  dueDate?: string
+  /** Parent issue key when this is a sub-task */
+  parentKey?: string
+  /**
+   * GitHub repos for this ticket (`owner/name`), discovered + configured.
+   * A company ticket may span multiple repos.
+   */
+  repos?: string[]
+}
+
+/** One git repository touched by a run. */
+export interface RunRepo {
+  /** owner/name */
+  github_repo: string
+  /** managed clone ~/.replaceme/repos/... */
+  clonePath: string
+  /** per-ticket worktree path */
+  worktree?: string
+  prUrl?: string
 }
 
 export interface HistoryEntry {
@@ -55,8 +81,16 @@ export interface Run {
   ticket: Ticket
   planPath?: string
   branch?: string
+  /**
+   * OpenCode working directory: multi-repo bundle path when multiple repos,
+   * otherwise the single worktree.
+   */
   worktree?: string
+  /** All repos involved (1..N). Empty/undefined = legacy single cfg.repo. */
+  repos?: RunRepo[]
   prUrl?: string
+  /** All PR URLs when multi-repo */
+  prUrls?: string[]
   /** last test command output summary */
   testSummary?: string
   /** last PR review body (markdown) */

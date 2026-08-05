@@ -19,6 +19,7 @@ import { runOpencode } from "../worker/opencode.js"
 import { runProjectTests } from "../worker/test-runner.js"
 import { orchestrate, type RunDeps } from "./orchestrate.js"
 import { runAuthGithub } from "./auth-github.js"
+import { runConfigTui } from "./config-tui.js"
 import { printDoctor, runDoctor } from "./doctor.js"
 import { runSetup } from "./setup.js"
 
@@ -26,10 +27,16 @@ const HELP = `replaceme — bot teammate for Jira task lifecycle
 
 Assign issues to the bot. Human approves plan + merges.
 
-Jira comments:
-  rm plan | rm approve | rm reject | rm status | rm resume | rm stop
+Control panel (terminal TUI):
+  replaceme config            Interactive — model, plan_ai, tests, poll, …
+  replaceme config show
+  replaceme config model provider/model
 
-  rm approve → implement → test → PR → human-style review → Jira In Review
+Jira comments (prefix rpm):
+  rpm plan | approve | reject | status | resume | stop | help
+  rpm config …                same knobs from a ticket (optional)
+
+  rpm approve → implement → test → PR → human-style review → Jira In Review
 
 Setup (open source):
   replaceme setup             Full wizard — start here (docs/SETUP.md)
@@ -48,7 +55,7 @@ Docs:   docs/SETUP.md
 function requireRun(key: string | undefined): Run {
   if (!key) throw new Error("usage: replaceme <command> KEY")
   const run = loadRun(key)
-  if (!run) throw new Error(`no run for ${key} — post \`rm plan\` on the issue (with serve running) or \`replaceme sync\``)
+  if (!run) throw new Error(`no run for ${key} — post \`rpm plan\` on the issue (with serve running) or \`replaceme sync\``)
   return run
 }
 
@@ -98,16 +105,16 @@ async function cmdSync(): Promise<void> {
 function cmdNext(): void {
   const pick = nextRun(listRuns())
   if (!pick) {
-    console.log("nothing to do — sprint empty or all done. Post `rm plan` on a Jira issue (serve running).")
+    console.log("nothing to do — sprint empty or all done. Post `rpm plan` on a Jira issue (serve running).")
     return
   }
   console.log(`${pick.key} [${pick.state}] ${pick.ticket.summary}`)
   const hint: Partial<Record<Run["state"], string>> = {
-    synced: `on Jira: rm plan`,
-    awaiting_approval: `on Jira: rm approve  (or edit plan then approve)`,
-    approved: `on Jira: rm resume  (or serve will run after approve)`,
-    failed: `on Jira: rm resume`,
-    pr_open: `on Jira: rm resume`,
+    synced: `on Jira: rpm plan`,
+    awaiting_approval: `on Jira: rpm approve  (or edit plan then approve)`,
+    approved: `on Jira: rpm resume  (or serve will run after approve)`,
+    failed: `on Jira: rpm resume`,
+    pr_open: `on Jira: rpm resume`,
   }
   if (hint[pick.state]) console.log(`→ ${hint[pick.state]}`)
 }
@@ -121,7 +128,7 @@ async function cmdPlan(key: string | undefined, ai: boolean): Promise<void> {
     const planPath = await generatePlan(run, cfg, { ai })
     run = { ...transition(run, "plan_ready"), planPath }
     saveRun(run)
-    console.log(`plan: ${planPath}\non Jira: rm approve`)
+    console.log(`plan: ${planPath}\non Jira: rpm approve`)
   } catch (e) {
     saveRun(transition(run, "fail", String(e instanceof Error ? e.message : e)))
     throw e
@@ -135,7 +142,7 @@ function cmdApprove(key: string | undefined, event: "approve" | "reject"): void 
     releaseLock(run.key)
     console.log(`cancelled ${run.key}`)
   } else {
-    console.log(`approved — replaceme run ${run.key}  (or post rm approve on Jira with serve)`)
+    console.log(`approved — replaceme run ${run.key}  (or post rpm approve on Jira with serve)`)
   }
 }
 
@@ -159,6 +166,7 @@ async function cmdRun(key: string | undefined): Promise<void> {
         dir,
         `Implement Jira ticket ${r.key}: ${r.ticket.summary}.\nFollow the approved plan at ${r.planPath} exactly. Include tests if applicable. Commit your work with clear messages. Do not push, do not merge.`,
         path.join(logsDir(), `${r.key}-run.log`),
+        { model: cfg.opencode_model },
       ),
     runTests: (dir) => runProjectTests(dir),
     hasNewCommits,
@@ -212,6 +220,11 @@ async function main(): Promise<void> {
       break
     case "setup":
       await runSetup()
+      break
+    case "config":
+    case "tui":
+    case "settings":
+      await runConfigTui(args.slice(1))
       break
     case "doctor": {
       const { checks, exitCode } = await runDoctor()

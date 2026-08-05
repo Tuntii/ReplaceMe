@@ -2,8 +2,9 @@
 
 ## Read first
 
-1. `docs/eng-plan.md` — source of truth for architecture and T1–T11
-2. `docs/design-office-hours.md` — product decisions
+1. `docs/bot-lifecycle.md` — **product SoT** (company multi-repo spine)
+2. `docs/eng-plan.md` — historical eng plan (partially superseded 2026-08-05)
+3. `docs/design-office-hours.md` — early product decisions
 
 ## Hard rules
 
@@ -12,10 +13,12 @@
 - Tokens only via OS keychain / env — never commit secrets
 - WIP=1 until plan says otherwise
 - Prefer smallest vertical slice that dogfoods the loop
-- **Primary UX is Jira** (assign bot + `rm plan` / `rm approve`); terminal is `setup` / `serve` only
-- Bot should be a **dedicated** Jira + GitHub identity; human approves plan and merges
-- Lifecycle: plan → approve → implement → **test** → PR → **review write-up** → human merge
-- Spec: `docs/bot-lifecycle.md`
+- **Primary UX is Jira** (`rpm plan` / `rpm approve` / …); terminal is `setup` / `serve` / `config` / `doctor`
+- Commands use prefix **`rpm`** (legacy `rm` deprecated)
+- Bot = dedicated Jira identity (service account or bot user) + **`replacemebott[bot]`** on GitHub
+- **Repo allowlist** (`github_repos`): discovery hard-filtered; empty discovery → primary only
+- Lifecycle: plan → approve → implement → **test** → PR(s) → **review write-up** → human merge
+- No Forge app in v1; no free-form local path as product UX
 
 ## Layout
 

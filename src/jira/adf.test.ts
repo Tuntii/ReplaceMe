@@ -4,7 +4,7 @@ import { parseCommand } from "../bot/protocol.js"
 
 describe("bodyToText", () => {
   it("passes plain strings", () => {
-    expect(bodyToText("rm plan")).toBe("rm plan")
+    expect(bodyToText("rpm plan")).toBe("rpm plan")
   })
 
   it("flattens ADF docs", () => {
@@ -13,11 +13,11 @@ describe("bodyToText", () => {
       content: [
         {
           type: "paragraph",
-          content: [{ type: "text", text: "rm plan" }],
+          content: [{ type: "text", text: "rpm plan" }],
         },
       ],
     }
-    expect(bodyToText(adf)).toBe("rm plan")
-    expect(parseCommand(bodyToText(adf))).toBe("plan")
+    expect(bodyToText(adf)).toBe("rpm plan")
+    expect(parseCommand(bodyToText(adf))).toMatchObject({ verb: "plan", rest: "" })
   })
 })

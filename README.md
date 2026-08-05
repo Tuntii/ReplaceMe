@@ -11,29 +11,34 @@ git clone https://github.com/Tuntii/ReplaceMe.git
 cd ReplaceMe
 pnpm install
 pnpm replaceme setup    # full interactive wizard
+pnpm replaceme config   # TUI — model, plan_ai, tests, poll, …
 pnpm replaceme doctor
 pnpm replaceme serve    # leave running
 ```
 
-Then in Jira: assign an issue to the bot → comment `rm approve` after the plan looks good.
+Then in Jira: assign an issue to the bot → comment `rpm approve` after the plan looks good.
 
 **Full guide:** [docs/SETUP.md](docs/SETUP.md)
 
 ## Daily commands (Jira comments)
 
 ```
-rm plan       # draft plan (optional if auto_plan_on_assign)
-rm approve    # implement → test → PR → review → Jira In Review
-rm reject     # cancel
-rm status     # state + PR url
-rm resume     # continue after failure
-rm stop       # cancel when possible
+rpm plan       # draft plan (optional if auto_plan_on_assign)
+rpm approve    # implement → test → PR → review → Jira In Review
+rpm reject     # cancel
+rpm status     # state + PR url
+rpm resume     # continue after failure
+rpm stop       # cancel when possible
+rpm config     # show / set model, plan_ai, auto_plan, tests, review, poll
+rpm help
 ```
 
 ## CLI
 
 ```
 replaceme setup          # comprehensive OSS wizard
+replaceme config         # interactive TUI (model, flags, OpenCode login)
+replaceme config show
 replaceme auth-jira      # Atlassian OAuth app (recommended)
 replaceme auth-github    # GitHub App credentials
 replaceme auth           # Jira API token fallback
@@ -55,7 +60,7 @@ See [docs/bot-lifecycle.md](docs/bot-lifecycle.md) and [docs/eng-plan.md](docs/e
 
 ## Requirements
 
-- Node 22+, pnpm, git, [gh](https://cli.github.com/), [OpenCode](https://opencode.ai)
+- Node 22+, pnpm, git, [gh](https://cli.github.com/), [OpenCode](https://opencode.ai) (`opencode auth login` + optional model pin)
 - Jira Cloud + GitHub repo
 
 Secrets: OS keychain + `~/.replaceme/` (never commit).

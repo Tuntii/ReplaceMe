@@ -1,5 +1,5 @@
 import type { Config } from "../config/load.js"
-import type { Run } from "../domain/types.js"
+import type { Run, RunRepo } from "../domain/types.js"
 import { transition } from "../fsm/machine.js"
 import type { TestResult } from "../worker/test-runner.js"
 import type { ReviewDraft } from "../review/draft.js"
@@ -21,8 +21,21 @@ export interface RunDeps {
   log(msg: string): void
 }
 
+function worktreeDirs(run: Run, cfg: Config, deps: RunDeps): string[] {
+  if (run.repos?.length) {
+    return run.repos
+      .map((r) => r.worktree)
+      .filter((d): d is string => Boolean(d))
+  }
+  if (run.worktree) return [run.worktree]
+  // legacy path for unit tests that only mock ensureWorktree
+  const dir = deps.ensureWorktree(cfg.repo, run.key, cfg.base_branch)
+  return [dir]
+}
+
 /**
  * Drive a run from its current state through test → PR → review → jira_updated.
+ * Supports multi-repo: commits/PRs per worktree under run.repos.
  */
 export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise<Run> {
   const step = (r: Run, event: Parameters<typeof transition>[1], error?: string): Run => {
@@ -37,23 +50,34 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
   while (true) {
     switch (run.state) {
       case "running_worker": {
-        const dir = deps.ensureWorktree(cfg.repo, run.key, cfg.base_branch)
-        run = { ...run, worktree: dir, branch: `replaceme/${run.key}` }
-        deps.save(run)
+        // Prefer pre-built bundle/worktrees from prepareRunRepos; else legacy single
+        let dirs = worktreeDirs(run, cfg, deps)
+        if (!run.worktree) {
+          const dir = dirs[0]!
+          run = {
+            ...run,
+            worktree: dir,
+            branch: `replaceme/${run.key}`,
+            repos: run.repos ?? [{ github_repo: "", clonePath: cfg.repo, worktree: dir }],
+          }
+          deps.save(run)
+        }
         try {
-          await deps.runWorker(dir, run)
+          await deps.runWorker(run.worktree!, run)
         } catch (e) {
           return step(run, "fail", String(e instanceof Error ? e.message : e))
         }
-        if (!deps.hasNewCommits(dir, cfg.base_branch)) {
-          return step(run, "fail", "worker produced no commits")
+        dirs = worktreeDirs(run, cfg, deps)
+        const anyCommits = dirs.some((d) => deps.hasNewCommits(d, cfg.base_branch))
+        if (!anyCommits) {
+          return step(run, "fail", "worker produced no commits in any repo")
         }
         run = step(run, "worker_ok")
         break
       }
 
       case "testing": {
-        const dir = run.worktree!
+        const dirs = worktreeDirs(run, cfg, deps)
         if (!cfg.run_tests) {
           run = { ...run, testSummary: "SKIP: run_tests=false in config" }
           deps.save(run)
@@ -61,12 +85,21 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
           break
         }
         try {
-          const result = deps.runTests(dir, run)
-          run = { ...run, testSummary: result.summary }
-          deps.save(run)
-          if (!result.ok) {
-            return step(run, "fail", `tests failed: ${result.summary.slice(0, 500)}`)
+          const summaries: string[] = []
+          for (const dir of dirs) {
+            // only test repos that have commits
+            if (!deps.hasNewCommits(dir, cfg.base_branch)) continue
+            const result = deps.runTests(dir, run)
+            summaries.push(result.summary)
+            if (!result.ok) {
+              return step(run, "fail", `tests failed: ${result.summary.slice(0, 500)}`)
+            }
           }
+          run = {
+            ...run,
+            testSummary: summaries.join("\n---\n") || "no repos with commits to test",
+          }
+          deps.save(run)
           run = step(run, "tests_ok")
         } catch (e) {
           return step(run, "fail", String(e instanceof Error ? e.message : e))
@@ -75,32 +108,66 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
       }
 
       case "pushing": {
-        const dir = run.worktree!
         try {
-          await deps.push(dir)
           const name = cfg.identity.display_name
-          const existing = await deps.prView(dir)
-          const url =
-            existing ??
-            (await deps.prCreate(
-              dir,
-              `${run.key}: ${run.ticket.summary}`,
-              [
-                `Closes ${run.ticket.url}`,
-                ``,
-                `## ${name}`,
-                `Automated task lifecycle: plan (human-approved) → implement → test → review.`,
-                cfg.github.auth === "app"
-                  ? `Auth: official GitHub App (\`replacemebott[bot]\`).`
-                  : `Auth: gh/PAT (dev fallback).`,
-                `**Merge stays human.**`,
-                ``,
-                run.testSummary ? `### Tests\n${run.testSummary}` : "",
-              ]
-                .filter(Boolean)
-                .join("\n"),
-            ))
-          run = { ...run, prUrl: url }
+          const prUrls: string[] = []
+          const nextRepos: RunRepo[] = []
+
+          const entries =
+            run.repos?.length && run.repos.some((r) => r.worktree)
+              ? run.repos
+              : [
+                  {
+                    github_repo: "",
+                    clonePath: cfg.repo,
+                    worktree: run.worktree!,
+                  } satisfies RunRepo,
+                ]
+
+          for (const entry of entries) {
+            const dir = entry.worktree
+            if (!dir || !deps.hasNewCommits(dir, cfg.base_branch)) {
+              nextRepos.push(entry)
+              continue
+            }
+            await deps.push(dir)
+            const existing = await deps.prView(dir)
+            const label = entry.github_repo ? ` (${entry.github_repo})` : ""
+            const url =
+              existing ??
+              (await deps.prCreate(
+                dir,
+                `${run.key}: ${run.ticket.summary}${label}`,
+                [
+                  `Closes ${run.ticket.url}`,
+                  ``,
+                  entry.github_repo ? `Repo: \`${entry.github_repo}\`` : "",
+                  `## ${name}`,
+                  `Automated task lifecycle: plan (human-approved) → implement → test → review.`,
+                  cfg.github.auth === "app"
+                    ? `Auth: official GitHub App (\`replacemebott[bot]\`).`
+                    : `Auth: gh/PAT (dev fallback).`,
+                  `**Merge stays human.**`,
+                  ``,
+                  run.testSummary ? `### Tests\n${run.testSummary}` : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n"),
+              ))
+            prUrls.push(url)
+            nextRepos.push({ ...entry, prUrl: url })
+          }
+
+          if (prUrls.length === 0) {
+            return step(run, "fail", "nothing to push — no commits in any repo worktree")
+          }
+
+          run = {
+            ...run,
+            repos: nextRepos,
+            prUrl: prUrls[0],
+            prUrls,
+          }
           run = step(run, "pushed")
         } catch (e) {
           return step(run, "fail", String(e instanceof Error ? e.message : e))
@@ -110,7 +177,6 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
 
       case "pr_open": {
         if (!cfg.auto_review) {
-          // skip review state machine: jump via synthetic path
           run = step(run, "review")
           run = { ...run, reviewBody: "(auto_review=false)" }
           deps.save(run)
@@ -122,10 +188,15 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
       }
 
       case "reviewing": {
-        const dir = run.worktree!
         try {
           const draft = deps.draftReview(run)
-          await deps.prReview(dir, draft.body, draft.event)
+          const dirs = worktreeDirs(run, cfg, deps).filter((d) =>
+            deps.hasNewCommits(d, cfg.base_branch),
+          )
+          const targets = dirs.length ? dirs : run.worktree ? [run.worktree] : []
+          for (const dir of targets) {
+            await deps.prReview(dir, draft.body, draft.event)
+          }
           run = { ...run, reviewBody: draft.body }
           deps.save(run)
           run = step(run, "review_ok")
@@ -138,16 +209,17 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
       case "reviewed": {
         try {
           const name = cfg.identity.display_name
+          const urls = run.prUrls?.length ? run.prUrls : run.prUrl ? [run.prUrl] : []
           await deps.jiraComment(
             run.key,
-            `[replaceme] PR + review ready\n${run.prUrl}\n\n${name} posted a human-style PR review. **Merge stays human.**`,
+            `[replaceme] PR + review ready\n${urls.join("\n")}\n\n${name} posted a human-style PR review. **Merge stays human.**`,
           )
           await deps.jiraTransition(run.key, cfg.status.in_review)
           run = step(run, "jira_update")
         } catch (e) {
           run = {
             ...run,
-            error: `PR/review done at ${run.prUrl}; jira update failed: ${String(e instanceof Error ? e.message : e)} — reply \`rm resume\``,
+            error: `PR/review done at ${run.prUrl}; jira update failed: ${String(e instanceof Error ? e.message : e)} — reply \`rpm resume\``,
           }
           deps.save(run)
           return run
@@ -156,7 +228,7 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
       }
 
       case "jira_updated":
-        deps.log(`done: ${run.key} → ${run.prUrl}`)
+        deps.log(`done: ${run.key} → ${(run.prUrls ?? [run.prUrl]).filter(Boolean).join(" ")}`)
         return run
 
       default:

@@ -29,6 +29,7 @@ const cfg: Config = {
   operator_email: "me@x.com",
   project: "AB",
   repo: "/tmp/repo",
+  github_repos: [],
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 1,
@@ -54,15 +55,36 @@ afterEach(() => {
   delete process.env.REPLACEME_HOME
 })
 
+type Posted = { body: unknown; parentId?: string }
+
+function makeClient(opts: {
+  listComments: () => Array<{ id: string; body: string; created: string; authorEmail: string }>
+  posted: Posted[]
+  reactOk?: boolean
+}): HandlerCtx["client"] {
+  return {
+    myOpenIssues: vi.fn(async () => [ticket]),
+    getIssue: vi.fn(async () => ticket),
+    listComments: vi.fn(async () => opts.listComments()),
+    listRemoteLinks: vi.fn(async () => []),
+    addComment: vi.fn(async (_k, body, addOpts) => {
+      opts.posted.push({ body, parentId: addOpts?.parentId })
+    }),
+    addReaction: vi.fn(async () => opts.reactOk ?? false),
+    transitionTo: vi.fn(async () => {}),
+    updateIssue: vi.fn(async () => {}),
+    createSubtask: vi.fn(async () => undefined),
+  }
+}
+
 describe("pollOnce", () => {
   it("first sight with history: marks seen, skips old, but runs newest if command", async () => {
-    const posted: string[] = []
+    const posted: Posted[] = []
     const ctx: HandlerCtx = {
       cfg,
-      client: {
-        myOpenIssues: vi.fn(async () => [ticket]),
-        getIssue: vi.fn(async () => ticket),
-        listComments: vi.fn(async () => [
+      client: makeClient({
+        posted,
+        listComments: () => [
           {
             id: "10",
             body: "old chatter",
@@ -71,28 +93,28 @@ describe("pollOnce", () => {
           },
           {
             id: "11",
-            body: "rm plan",
+            body: "rpm plan",
             created: "2026-01-01T00:01:00.000Z",
             authorEmail: "me@x.com",
           },
-        ]),
-        addComment: vi.fn(async (_k, text) => {
-          posted.push(text)
-        }),
-        transitionTo: vi.fn(async () => {}),
-      },
+        ],
+      }),
       log: () => {},
     }
     await pollOnce(ctx)
     expect(isIssueSeen(loadCursor(), "AB-1")).toBe(true)
     expect(getLastCommentId(loadCursor(), "AB-1")).toBe("11")
-    // newest was rm plan → should run
+    // newest was rpm plan → should run
     expect(loadRun("AB-1")?.state).toBe("awaiting_approval")
-    expect(postedText(posted).some((p) => p.includes("plan ready") || p.includes("rm approve"))).toBe(true)
+    const texts = postedText(posted.map((p) => p.body))
+    expect(texts.some((p) => p.includes("plan ready") || p.includes("rpm approve"))).toBe(true)
+    // plan reply (and 👀 ack) threaded under command comment 11
+    expect(posted.every((p) => p.parentId === "11")).toBe(true)
+    expect(ctx.client.addReaction).toHaveBeenCalledWith("AB-1", "11", "1f440")
   })
 
-  it("empty issue then first rm plan is processed (not seed-skipped)", async () => {
-    const posted: string[] = []
+  it("empty issue then first rpm plan is processed (not seed-skipped)", async () => {
+    const posted: Posted[] = []
     let comments: Array<{
       id: string
       body: string
@@ -101,15 +123,10 @@ describe("pollOnce", () => {
     }> = []
     const ctx: HandlerCtx = {
       cfg,
-      client: {
-        myOpenIssues: vi.fn(async () => [ticket]),
-        getIssue: vi.fn(async () => ticket),
-        listComments: vi.fn(async () => comments),
-        addComment: vi.fn(async (_k, text) => {
-          posted.push(text)
-        }),
-        transitionTo: vi.fn(async () => {}),
-      },
+      client: makeClient({
+        posted,
+        listComments: () => comments,
+      }),
       log: () => {},
     }
     await pollOnce(ctx) // first sight, empty
@@ -119,18 +136,19 @@ describe("pollOnce", () => {
     comments = [
       {
         id: "20",
-        body: "rm plan",
+        body: "rpm plan",
         created: "2026-01-01T00:02:00.000Z",
         authorEmail: "me@x.com",
       },
     ]
     await pollOnce(ctx)
     expect(loadRun("AB-1")?.state).toBe("awaiting_approval")
-    expect(postedText(posted).some((p) => p.includes("rm approve"))).toBe(true)
+    expect(postedText(posted.map((p) => p.body)).some((p) => p.includes("rpm approve"))).toBe(true)
+    expect(posted.every((p) => p.parentId === "20")).toBe(true)
   })
 
-  it("runs rm plan on a new comment after first sight with non-command history", async () => {
-    const posted: string[] = []
+  it("runs rpm plan on a new comment after first sight with non-command history", async () => {
+    const posted: Posted[] = []
     let comments = [
       {
         id: "10",
@@ -141,15 +159,10 @@ describe("pollOnce", () => {
     ]
     const ctx: HandlerCtx = {
       cfg,
-      client: {
-        myOpenIssues: vi.fn(async () => [ticket]),
-        getIssue: vi.fn(async () => ticket),
-        listComments: vi.fn(async () => comments),
-        addComment: vi.fn(async (_k, text) => {
-          posted.push(text)
-        }),
-        transitionTo: vi.fn(async () => {}),
-      },
+      client: makeClient({
+        posted,
+        listComments: () => comments,
+      }),
       log: () => {},
     }
     await pollOnce(ctx) // first sight — newest is chatter, no command
@@ -159,13 +172,51 @@ describe("pollOnce", () => {
       ...comments,
       {
         id: "11",
-        body: "rm plan",
+        body: "rpm plan",
         created: "2026-01-01T00:01:00.000Z",
         authorEmail: "me@x.com",
       },
     ]
     await pollOnce(ctx)
     expect(loadRun("AB-1")?.state).toBe("awaiting_approval")
-    expect(postedText(posted).some((p) => p.includes("rm approve"))).toBe(true)
+    expect(postedText(posted.map((p) => p.body)).some((p) => p.includes("rpm approve"))).toBe(true)
+    // 👀 fallback + plan both under comment 11
+    expect(posted.some((p) => p.body === "👀" && p.parentId === "11")).toBe(true)
+    expect(posted.filter((p) => p.parentId === "11").length).toBeGreaterThanOrEqual(2)
+  })
+
+  it("uses native 👀 reaction when available and skips text fallback", async () => {
+    const posted: Posted[] = []
+    let comments = [
+      {
+        id: "10",
+        body: "noise",
+        created: "2026-01-01T00:00:00.000Z",
+        authorEmail: "me@x.com",
+      },
+    ]
+    const ctx: HandlerCtx = {
+      cfg,
+      client: makeClient({
+        posted,
+        reactOk: true,
+        listComments: () => comments,
+      }),
+      log: () => {},
+    }
+    await pollOnce(ctx)
+    comments = [
+      ...comments,
+      {
+        id: "12",
+        body: "rpm status",
+        created: "2026-01-01T00:03:00.000Z",
+        authorEmail: "me@x.com",
+      },
+    ]
+    await pollOnce(ctx)
+    expect(ctx.client.addReaction).toHaveBeenCalledWith("AB-1", "12", "1f440")
+    expect(posted.some((p) => p.body === "👀")).toBe(false)
+    expect(posted.every((p) => p.parentId === "12")).toBe(true)
   })
 })

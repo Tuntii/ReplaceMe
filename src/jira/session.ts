@@ -13,11 +13,15 @@ export async function createJiraClient(cfg: Config): Promise<JiraClient> {
       throw new Error("jira.auth=oauth requires jira.cloud_id — run `replaceme auth-jira`")
     }
     const app: JiraOAuthApp = { client_id: cfg.jira.client_id }
-    const access = await getValidAccessToken(app)
+    // Dynamic token: refresh on expiry (and force-refresh after 401).
+    // Static token baked at serve-start expires ~1h and floods poll with 401.
     return jiraClient({
       site: cfg.site,
       apiBase: `https://api.atlassian.com/ex/jira/${cfg.jira.cloud_id}`,
-      auth: { kind: "bearer", accessToken: access },
+      auth: {
+        kind: "bearer",
+        getAccessToken: (opts) => getValidAccessToken(app, opts),
+      },
     })
   }
 

@@ -1,18 +1,24 @@
 # ReplaceMe — Engineering Plan (post `/plan-eng-review`)
 
 **Date:** 2026-07-29  
-**Status:** ready to implement  
-**Mode:** SCOPE_REDUCED (minimal vertical slice)  
+**Status:** partially superseded (2026-08-05 re-plan)  
+**Mode:** was SCOPE_REDUCED; company multi-repo spine now active  
 **Source design:** `docs/design-office-hours.md` (repo)  
 **Language:** TypeScript (Node 22+)
 
+> **2026-08-05 re-plan:** Product SoT is `docs/bot-lifecycle.md` + session plan  
+> “şirket v1: multi-repo allowlist + bot identity + setup sade”.  
+> Sections below that say “one repo only” or `rm …` are **historical**.  
+> Commands: **`rpm …`**. Workspace: `github_repos` allowlist + hard discovery filter.
+
 ---
 
-## Goal (v0 ship)
+## Goal (v0 ship) — historical solo wedge
 
-Solo dogfood on **one Jira Cloud project + one git repo**.
+Originally: solo dogfood on **one Jira Cloud project + one git repo**.  
+**Current goal (company v1):** one Jira project + **allowlisted multi-repo**, ticket may touch 1..N repos.
 
-**Primary UX (locked 2026-08-04):** Jira comments only. No daily terminal.
+**Primary UX (locked 2026-08-04, prefix 2026-08-05):** Jira comments only. No daily terminal.
 User comments on an issue; a silent local daemon polls, runs the FSM, and replies on the same issue.
 
 ```
@@ -22,10 +28,10 @@ replaceme serve
 
 # daily:
 # 1) Assign Jira issue to the bot (like a human teammate)
-# 2) Bot auto-plans (or human comments rm plan)
+# 2) Bot auto-plans (or human comments rpm plan)
 # 3) Human comments:
-rm approve    → implement → test → PR → human-style review → Jira In Review
-rm reject | rm status | rm resume | rm stop
+rpm approve    → implement → test → PR(s) → human-style review → Jira In Review
+rpm reject | rpm status | rpm resume | rpm stop
 ```
 
 WIP lock = **1**. Merge stays human. Spec: `docs/bot-lifecycle.md`.
@@ -56,7 +62,7 @@ WIP lock = **1**. Merge stays human. Spec: `docs/bot-lifecycle.md`.
 | Linear / GH Issues trackers | Jira first |
 | Auto-merge / deploy | Product gate |
 | Jira Data Center / OAuth install dance | API token + keychain first; OAuth later |
-| Multi-repo / monorepo path map | TODO after single repo |
+| Multi-repo / monorepo path map | **In progress (company v1)** — allowlist + discovery + multi-PR |
 | Event-sourced store | Explicit FSM + JSON files enough |
 | Full hexagonal ports boilerplate | Thin modules, not ceremony |
 | npm binary multi-arch CI matrix polish | Minimal: `pnpm build` + GitHub Release later (dist deferred explicitly) |

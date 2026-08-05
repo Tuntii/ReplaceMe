@@ -1,6 +1,6 @@
-import type { Config } from "../config/load.js"
+import { tryLoadConfig, type Config } from "../config/load.js"
 import type { Ticket } from "../domain/types.js"
-import type { JiraClient, JiraComment } from "../jira/client.js"
+import { EYES_EMOJI_ID, type JiraClient, type JiraComment } from "../jira/client.js"
 import {
   getLastCommentId,
   isIssueSeen,
@@ -12,7 +12,61 @@ import {
 } from "./cursor.js"
 import { loadRun } from "../store/runs.js"
 import { handleCommand, type HandlerCtx } from "./handlers.js"
-import { isBotMessage, parseCommand } from "./protocol.js"
+import { isBotMessage, parseCommand, type ParsedCommand } from "./protocol.js"
+
+/**
+ * Ack a user command immediately: try native 👀 reaction; if the reaction API
+ * is unavailable (common with API tokens), post a minimal threaded "👀" so the
+ * human still sees we heard them before the real reply arrives.
+ */
+async function acknowledgeCommand(
+  ctx: HandlerCtx,
+  issueKey: string,
+  commentId: string,
+): Promise<void> {
+  const log = ctx.log ?? console.log
+  let reacted = false
+  try {
+    reacted = await ctx.client.addReaction(issueKey, commentId, EYES_EMOJI_ID)
+  } catch (e) {
+    log(`${issueKey}: reaction failed: ${e instanceof Error ? e.message : e}`)
+  }
+  if (reacted) {
+    log(`${issueKey}: 👀 on comment ${commentId}`)
+    return
+  }
+  // Fallback: one-char threaded reply (not a top-level spam comment)
+  try {
+    await ctx.client.addComment(issueKey, "👀", { parentId: commentId })
+    log(`${issueKey}: 👀 reply on comment ${commentId} (reaction API unavailable)`)
+  } catch (e) {
+    log(`${issueKey}: 👀 ack failed: ${e instanceof Error ? e.message : e}`)
+  }
+}
+
+/** Fresh config each command so `rpm config` takes effect immediately. */
+function withLiveConfig(ctx: HandlerCtx, replyToCommentId?: string): HandlerCtx {
+  const live = tryLoadConfig()
+  return {
+    ...ctx,
+    cfg: live ?? ctx.cfg,
+    replyToCommentId,
+  }
+}
+
+/** Run a command with replies threaded under the user's comment. */
+async function runCommand(
+  ctx: HandlerCtx,
+  ticket: Ticket,
+  cmd: ParsedCommand | string,
+  replyToCommentId?: string,
+): Promise<void> {
+  const threaded = withLiveConfig(ctx, replyToCommentId)
+  if (replyToCommentId) {
+    await acknowledgeCommand(threaded, ticket.key, replyToCommentId)
+  }
+  await handleCommand(threaded, ticket, cmd)
+}
 
 export interface ServeOpts {
   cfg: Config
@@ -26,7 +80,7 @@ export interface ServeOpts {
   signal?: AbortSignal
 }
 
-/** Human operator (or bot itself in personal mode) may issue rm commands. */
+/** Human operator (or bot itself in personal mode) may issue rpm commands. */
 function authorAllowed(cfg: Config, c: JiraComment): boolean {
   if (!c.authorEmail) {
     // Cloud often hides email; issue is already assignee-filtered for the bot
@@ -87,7 +141,7 @@ async function processTicket(
   const log = ctx.log ?? console.log
   const comments = await client.listComments(ticket.key)
 
-  // First time we see this issue: skip history so old `rm plan`s do not fire.
+  // First time we see this issue: skip history so old `rpm plan`s do not fire.
   // Empty issues are marked seen with no lastId — the first future comment IS processed.
   if (!isIssueSeen(cursor, ticket.key)) {
     let next = markIssueSeen(cursor, ticket.key)
@@ -96,15 +150,15 @@ async function processTicket(
       next = setLastCommentId(next, ticket.key, newest.id)
       saveCursor(next)
       log(
-        `${ticket.key}: watching (skip ${comments.length} old comment(s); post a NEW \`rm plan\` now)`,
+        `${ticket.key}: watching (skip ${comments.length} old comment(s); post a NEW \`rpm plan\` now)`,
       )
       // If the newest comment is already a command (user typed then started serve), run it once.
       if (!isBotMessage(newest.body) && authorAllowed(cfg, newest)) {
         const cmd = parseCommand(newest.body)
         if (cmd) {
-          log(`${ticket.key}: newest comment is \`${cmd}\` — running it`)
+          log(`${ticket.key}: newest comment is \`rpm ${cmd.verb}\` — running it`)
           try {
-            await handleCommand(ctx, ticket, cmd)
+            await runCommand(ctx, ticket, cmd, newest.id)
           } catch (e) {
             log(`${ticket.key}: handler error: ${e instanceof Error ? e.message : e}`)
           }
@@ -113,7 +167,7 @@ async function processTicket(
       return next
     }
     saveCursor(next)
-    log(`${ticket.key}: watching (no comments yet — post \`rm plan\`)`)
+    log(`${ticket.key}: watching (no comments yet — post \`rpm plan\`)`)
     return next
   }
 
@@ -140,15 +194,19 @@ async function processTicket(
       log(`${ticket.key}: comment ${c.id} from ${who}: "${preview(c.body)}" — no command`)
       continue
     }
-    log(`${ticket.key}: comment ${c.id} → ${cmd}`)
+    if (cmd.legacyRm) {
+      log(`${ticket.key}: legacy \`rm\` prefix — use \`rpm ${cmd.verb}\` instead`)
+    }
+    log(`${ticket.key}: comment ${c.id} → rpm ${cmd.verb}${cmd.rest ? ` ${cmd.rest}` : ""}`)
     try {
-      await handleCommand(ctx, ticket, cmd)
+      await runCommand(ctx, ticket, cmd, c.id)
     } catch (e) {
       log(`${ticket.key}: handler error: ${e instanceof Error ? e.message : e}`)
       try {
         await client.addComment(
           ticket.key,
-          `[replaceme] error handling \`${cmd}\`: ${e instanceof Error ? e.message : e}`,
+          `[replaceme] error handling \`rpm ${cmd.verb}\`: ${e instanceof Error ? e.message : e}`,
+          { parentId: c.id },
         )
       } catch {
         // ignore secondary failure
@@ -168,10 +226,16 @@ export async function serve(opts: ServeOpts): Promise<void> {
   const ctx: HandlerCtx = { cfg, client, log }
   const interval = cfg.poll_interval_sec * 1000
   log(`serve: polling ${cfg.site} project=${cfg.project} every ${cfg.poll_interval_sec}s`)
-  log(`serve: comment commands — rm plan | rm approve | rm reject | rm status | rm resume | rm stop`)
+  log(
+    `serve: commands — rpm plan | approve | reject | status | resume | stop | config | help`,
+  )
 
   let ticks = 0
   while (!signal?.aborted) {
+    // Reload cfg each tick so rpm config poll/model apply without restart
+    const live = tryLoadConfig()
+    if (live) ctx.cfg = live
+    const intervalMs = (ctx.cfg.poll_interval_sec || cfg.poll_interval_sec) * 1000
     try {
       await pollOnce(ctx, signal)
     } catch (e) {
@@ -180,6 +244,6 @@ export async function serve(opts: ServeOpts): Promise<void> {
     ticks++
     if (maxTicks !== undefined && ticks >= maxTicks) return
     if (signal?.aborted) return
-    await sleep(interval)
+    await sleep(intervalMs)
   }
 }

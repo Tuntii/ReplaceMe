@@ -120,11 +120,20 @@ export function matchCloudId(resources: AccessibleResource[], site: string): str
   return hit?.id ?? resources[0]?.id
 }
 
-/** Valid access token (refresh if needed). */
-export async function getValidAccessToken(app: JiraOAuthApp): Promise<string> {
-  const cached = await getJiraOAuthAccess()
-  if (cached && cached.expiresAtMs > Date.now() + 60_000) {
-    return cached.token
+/**
+ * Valid access token (refresh if needed).
+ * `force: true` always hits the refresh endpoint (e.g. after Jira 401 while
+ * the local expiry clock still thought the token was good).
+ */
+export async function getValidAccessToken(
+  app: JiraOAuthApp,
+  opts?: { force?: boolean },
+): Promise<string> {
+  if (!opts?.force) {
+    const cached = await getJiraOAuthAccess()
+    if (cached && cached.expiresAtMs > Date.now() + 60_000) {
+      return cached.token
+    }
   }
   const refresh = await getJiraOAuthRefresh()
   if (!refresh) {
@@ -132,6 +141,7 @@ export async function getValidAccessToken(app: JiraOAuthApp): Promise<string> {
   }
   const tok = await refreshAccessToken(app, refresh)
   await setJiraOAuthAccess(tok.access_token, tok.expires_in)
+  // Atlassian may rotate refresh tokens — always persist if present
   if (tok.refresh_token) await setJiraOAuthRefresh(tok.refresh_token)
   return tok.access_token
 }

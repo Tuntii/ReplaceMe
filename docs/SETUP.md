@@ -23,10 +23,12 @@ pnpm replaceme serve      # leave running
 | **git** | Worktrees + commits |
 | **[gh](https://cli.github.com/)** | PR create/review CLI |
 | **[OpenCode](https://opencode.ai)** | Coding worker (`opencode` on PATH) |
+| **OpenCode provider login** | `opencode auth login` — API key / OAuth for a model provider |
 | **Jira Cloud** site + project | Ticket board |
 | **GitHub** repo with write access | PRs |
 
-Secrets never go in git. They live in the **OS keychain** and `~/.replaceme/*.pem`.
+Secrets never go in git. They live in the **OS keychain** and `~/.replaceme/*.pem`.  
+OpenCode provider keys live in OpenCode’s own store (`~/.local/share/opencode/auth.json`), not ReplaceMe.
 
 ---
 
@@ -36,7 +38,7 @@ Secrets never go in git. They live in the **OS keychain** and `~/.replaceme/*.pe
 You                    ReplaceMe                         Systems
 ───                    ─────────                         ───────
 Assign ticket    →     (poll Jira)
-rm approve       →     plan was already drafted
+rpm approve      →     plan was already drafted
                        OpenCode in worktree
                        tests
                        push + PR (GitHub App)
@@ -55,18 +57,60 @@ Merge PR         →
 
 ## Wizard steps (`replaceme setup`)
 
-The wizard walks you through **8 steps**:
+Interactive TUI via **@clack/prompts**:
 
-1. **Prerequisites** — Node, git, gh, opencode  
+| Action | How |
+|--------|-----|
+| Move | ↑ ↓ |
+| Multi-select | **Space** toggle · Enter confirm |
+| **Previous step** | Choose **← Back**, or type `back` / `..` / `<` in text fields |
+| Cancel | Ctrl+C |
+| Secrets | Masked input |
+
+The wizard walks you through **9 steps**:
+
+1. **Prerequisites** — Node, git, gh, OpenCode  
 2. **Identity** — bot teammate vs personal dogfood  
-3. **Workspace** — Jira site, project, emails, repo path, status name  
-4. **Lifecycle policy** — plan AI, auto-plan, tests, auto-review  
-5. **Jira auth** — OAuth app (recommended) or API token  
-6. **GitHub** — install official **replacemebott** App (not your own)  
-7. **Doctor** — live health check  
-8. **Next steps** — how to run daily  
+3. **Workspace** — Jira site, project, emails, **GitHub owner/name** (managed clone), status  
+
+4. **OpenCode worker** — binary, `opencode auth login`, pin model (`provider/model`)  
+5. **Lifecycle policy** — plan AI, auto-plan, tests, auto-review  
+6. **Jira auth** — OAuth app (recommended) or API token  
+7. **GitHub** — install official **replacemebott** App (not your own)  
+8. **Doctor** — live health check  
+9. **Next steps** — how to run daily  
 
 You can re-run `setup` anytime; Enter keeps existing defaults.
+
+### OpenCode (required for plan + implement)
+
+ReplaceMe runs headless:
+
+```bash
+opencode run --auto --dir <worktree> [-m provider/model] "<prompt>"
+```
+
+It does **not** use ACP (editor Agent Client Protocol).
+
+| Need | How |
+|------|-----|
+| Binary | Install from https://opencode.ai — must be on `PATH` |
+| Provider credentials | `opencode auth login` (wizard can launch this) |
+| Model pin (optional) | Config `opencode_model = "xai/grok-4.5"` → passed as `-m` |
+
+List models after login: `opencode models`  
+List credentials: `opencode auth list`
+
+### Control panel (recommended for day-to-day knobs)
+
+```bash
+pnpm replaceme config          # interactive TUI — model, plan_ai, tests, poll, OpenCode login
+pnpm replaceme config show
+pnpm replaceme config model xai/grok-4.5
+pnpm replaceme config plan_ai on
+```
+
+Same settings can still be set from Jira with `rpm config …` if you prefer comments.
 
 ### Standalone auth (if you skipped a step)
 
@@ -134,11 +178,16 @@ On a Jira issue **assigned to the bot**:
 
 | Comment | Effect |
 |---------|--------|
-| `rm plan` | Draft plan (+ optional OpenCode refine) |
-| `rm approve` | Implement → test → PR → review → Jira In Review |
-| `rm reject` / `rm stop` | Cancel when allowed |
-| `rm status` | State + PR URL |
-| `rm resume` | Continue after failure |
+| `rpm plan` | Draft plan (+ optional OpenCode refine) |
+| `rpm approve` | Implement → test → PR → review → Jira In Review |
+| `rpm reject` / `rpm stop` | Cancel when allowed |
+| `rpm status` | State + PR URL |
+| `rpm resume` | Continue after failure |
+| `rpm config` | Show settings |
+| `rpm config model provider/model` | Pin OpenCode model (`-m`) |
+| `rpm config plan_ai\|auto_plan\|tests\|review on\|off` | Toggle lifecycle knobs |
+| `rpm config poll 15` | Poll interval (seconds, ≥5) |
+| `rpm help` | Command list |
 
 **Merge stays human** on GitHub.
 
@@ -148,13 +197,29 @@ On a Jira issue **assigned to the bot**:
 
 ```text
 ~/.replaceme/
-  config.toml          # non-secret
+  config.toml          # non-secret (github_repo, opencode_model, …)
   github-app.pem       # GitHub App private key (0600)
+  repos/<owner>/<name> # managed git clones (OpenCode works here)
   cursor.json          # comment watermarks
   runs/<KEY>.json      # FSM state
   plans/<KEY>.md
   logs/
+
+~/.local/share/opencode/
+  auth.json            # OpenCode provider credentials (managed by opencode auth)
 ```
+
+**Workspace rule:** you do **not** pick a random absolute path. You set GitHub `owner/name` list(s):
+
+```toml
+github_repo = "org/frontend"                          # primary
+github_repos = ["org/frontend", "org/backend", "org/api"]  # project allowlist
+```
+
+- Clones: `~/.replaceme/repos/<owner>/<name>`
+- **Multi-repo tickets:** discovery from issue description + remote links, filtered by allowlist when set; otherwise full allowlist
+- OpenCode gets a **bundle** of worktrees when more than one repo is involved
+- **One PR per repo** that received commits
 
 Keychain service `replaceme`: Jira API token, OAuth secrets/refresh, GitHub App client secret.
 
@@ -182,6 +247,8 @@ Doctor should show green for `jira-api` and `github-app` (or `github-gh` if PAT)
 | `invalid credentials` on git push | `auth=app` needs valid PEM + install; restart `serve` after code updates |
 | Plan ignores ticket | Ensure description has content; enable `plan_ai` |
 | Two serves running | Kill all; start one `pnpm replaceme serve` |
+| `worker exited` / plan AI fails | `opencode auth login` + check `opencode_model` (`opencode models`) |
+| doctor `opencode-auth` FAIL | No provider keys — wizard step 4 or `opencode auth login` |
 
 ---
 

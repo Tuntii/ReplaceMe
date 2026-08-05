@@ -17,7 +17,6 @@ export function extractStepsFromDescription(description: string): string[] {
 
   if (fromBullets.length > 0) return fromBullets
 
-  // Short paragraphs as soft goals (skip tiny noise)
   const paras = description
     .split(/\n\s*\n/)
     .map((p) => p.replace(/\s+/g, " ").trim())
@@ -25,96 +24,163 @@ export function extractStepsFromDescription(description: string): string[] {
   return paras.slice(0, 5)
 }
 
-/** Concrete default steps grounded in the ticket — never a naked "step 1". */
+/** Checkbox lines from a plan markdown file (AI or seed). */
+export function extractPlanCheckboxes(planMarkdown: string): string[] {
+  return planMarkdown
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^- \[[ xX]\]\s+/.test(l))
+    .map((l) => l.replace(/^- \[[ xX]\]\s+/, "").trim())
+    .filter(Boolean)
+}
+
+/**
+ * Sections from a plan markdown (`## Title` → body).
+ * Used to render Jira comments from the AI plan instead of a fixed template.
+ */
+export function extractPlanSections(
+  planMarkdown: string,
+): Array<{ title: string; body: string }> {
+  const lines = planMarkdown.replace(/\r\n/g, "\n").split("\n")
+  const sections: Array<{ title: string; body: string }> = []
+  let current: { title: string; lines: string[] } | null = null
+
+  const flush = () => {
+    if (!current) return
+    const body = current.lines.join("\n").trim()
+    if (current.title || body) sections.push({ title: current.title, body })
+    current = null
+  }
+
+  for (const line of lines) {
+    const h = /^(#{1,3})\s+(.+)$/.exec(line)
+    if (h) {
+      flush()
+      current = { title: h[2]!.trim(), lines: [] }
+      continue
+    }
+    if (!current) current = { title: "", lines: [] }
+    current.lines.push(line)
+  }
+  flush()
+  return sections
+}
+
+/** First non-empty prose paragraph (not a checkbox, not a fence). */
+export function extractPlanLead(planMarkdown: string): string | undefined {
+  const stripped = planMarkdown
+    .replace(/```[\s\S]*?```/g, "")
+    .replace(/^#.+$/gm, "")
+  for (const block of stripped.split(/\n\s*\n/)) {
+    const p = block.replace(/\s+/g, " ").trim()
+    if (!p || p.startsWith("- [") || p.startsWith("```")) continue
+    if (/^(URL:|Type:|Status:|Priority:)/i.test(p)) continue
+    if (p.length < 20) continue
+    return p.slice(0, 2000)
+  }
+  return undefined
+}
+
+/** Re-export strip helper for enrich (avoid circular imports via board-meta). */
+export { stripBoardMeta } from "./board-meta.js"
+
+/**
+ * Fallback steps when AI is off — language-neutral English seed only.
+ * Real language + craft is the AI plan pass.
+ */
 export function draftSteps(ticket: Ticket): string[] {
   const summary = ticket.summary.trim() || ticket.key
   const desc = (ticket.description || "").trim()
   const fromDesc = extractStepsFromDescription(desc)
 
-  // Multiple real checklist items from the ticket body
   if (fromDesc.length > 1) {
     return fromDesc.map((s) => s.replace(/^\[ \]\s*/, ""))
-  }
-
-  // Single bullet/paragraph that just restates the ask → expand into an implementable plan
-  const oneLiner = (fromDesc[0] || desc || summary).replace(/\s+/g, " ").trim()
-  const looksLikeHtmlLanding =
-    /landing|html|sayfa|page|hero|web/i.test(`${summary} ${oneLiner}`)
-
-  if (looksLikeHtmlLanding) {
-    return [
-      `Deliver: ${summary}`,
-      "Add a single self-contained HTML landing page (e.g. index.html) with semantic structure",
-      "Include hero, short value section, and a primary CTA matching the ticket ask",
-      "Style inline or with a small CSS file — no build step unless the repo already has one",
-      "Open the page locally and sanity-check layout before finishing",
-    ]
   }
 
   if (fromDesc.length === 1) {
     return [
       `Implement: ${summary}`,
       fromDesc[0]!,
-      "Find the right place in the repo and make the smallest change that satisfies the ticket",
-      "Add or update tests if the project has a test suite",
-      "Verify the change locally before finishing",
+      "Make the smallest change that satisfies the ticket",
+      "Add or update tests if the project has a suite",
+      "Verify locally before finishing",
     ]
   }
 
   return [
     `Implement: ${summary}`,
-    "Locate the relevant code in the repo and make the smallest change that satisfies the ticket",
-    "Add or update tests if the project has a test suite",
+    "Find the right place in the repo and implement the ask",
+    "Add or update tests if the project has a suite",
     "Run tests / typecheck and fix failures before finishing",
   ]
 }
 
-/** Local plan file the worker reads. Content must be ticket-specific. */
-export function renderPlan(t: Ticket): string {
+/**
+ * Neutral seed plan. AI rewrites into a full engineering plan when plan_ai=true.
+ */
+export function renderPlan(t: Ticket, opts?: { repos?: string[] }): string {
   const steps = draftSteps(t)
-  const desc = t.description?.trim() || "(no description on the Jira issue)"
+  const desc = t.description?.trim()
+  const repos = opts?.repos?.length ? opts.repos : t.repos
   const meta = [
     t.issueType && `Type: ${t.issueType}`,
     t.priority && `Priority: ${t.priority}`,
     `Status: ${t.status}`,
+    t.dueDate && `Due: ${t.dueDate}`,
+    t.labels?.length && `Labels: ${t.labels.join(", ")}`,
+    t.components?.length && `Components: ${t.components.join(", ")}`,
   ]
     .filter(Boolean)
     .join(" · ")
+
+  const reposBlock = repos?.length
+    ? `## Repos\n\n${repos.map((r) => `- \`${r}\``).join("\n")}\n\n`
+    : ""
 
   return `# ${t.key} — ${t.summary}
 
 ${meta}
 URL: ${t.url}
 
+## Problem / context
+
+${desc || "(no description yet — expand from summary)"}
+
 ## Goal
 
 ${t.summary}
 
-## Context (from Jira)
+${reposBlock}## Approach
 
-${desc}
+(TBD — AI will fill: technical strategy, key files, tradeoffs)
 
-## Plan
+## Steps
 
 ${steps.map((s) => `- [ ] ${s}`).join("\n")}
 
-## Test plan
+## Test / verification
 
-- [ ] Run the project's tests if a suite exists (or note SKIP with reason)
-- [ ] Manually verify the ticket acceptance (browser / CLI / API as relevant)
-- [ ] Confirm no secrets or unrelated files in the diff
+- [ ] Run project tests if a suite exists (or note SKIP with reason)
+- [ ] Manually verify acceptance
+- [ ] Check edge cases implied by the ticket
 
-## Review notes (for the bot PR review)
+## Done when
 
-- Summarize what changed and why
-- Call out risks and residual human checks
-- Do not merge — human merges
+- [ ] Acceptance from the ticket is met
+- [ ] Commits mention \`${t.key}\`
 
-## Constraints
+## Out of scope
 
-- Branch: replaceme/${t.key}
-- Commit only; never push or merge
-- Stay inside the worktree; smallest change that closes the ticket
-- Identity: bot teammate (ReplaceMe), not a silent personal macro
+- (TBD)
+
+## Risks & open questions
+
+- (TBD)
+
+## Ship notes
+
+- Branch: \`replaceme/${t.key}\`
+- Commits include \`${t.key}\`
+- No push/merge from the worker
 `
 }

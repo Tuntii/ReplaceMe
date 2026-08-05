@@ -12,27 +12,84 @@ import {
   text,
   type AdfNode,
 } from "../jira/adf-build.js"
-import { draftSteps } from "../plan/template.js"
+import { extractBoardMeta } from "../plan/board-meta.js"
+import {
+  draftSteps,
+  extractPlanCheckboxes,
+  extractPlanLead,
+  extractPlanSections,
+} from "../plan/template.js"
+
+function sectionBullets(body: string, max = 12): string[] {
+  return body
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[-*•]\s+/, "").replace(/^- \[[ xX]\]\s+/, "").replace(/^\d+[.)]\s+/, "").trim())
+    .filter((l) => l.length > 2 && !l.startsWith("```") && !l.startsWith("#"))
+    .slice(0, max)
+}
+
+function proseBlocks(body: string, maxParas = 3): string[] {
+  return body
+    .replace(/```[\s\S]*?```/g, "")
+    .split(/\n\s*\n/)
+    .map((p) => p.replace(/\s+/g, " ").trim())
+    .filter((p) => p.length > 24 && !p.startsWith("- [") && !/^[-*•]/.test(p))
+    .slice(0, maxParas)
+    .map((p) => p.slice(0, 1800))
+}
+
+function findSection(
+  sections: Array<{ title: string; body: string }>,
+  re: RegExp,
+): { title: string; body: string } | undefined {
+  return sections.find((s) => re.test(s.title))
+}
 
 /**
- * Pretty, work-specific plan comment — structured ADF, not a raw markdown dump.
- * Steps come from the ticket (summary / description), not a dummy "step 1".
+ * Plan comment built from the plan file (AI-owned language).
+ * Renders multiple plan sections so the Jira thread feels like a real spec review.
  */
 export function formatPlanAdf(ticket: Ticket, planMarkdown?: string): AdfNode {
-  const steps = draftSteps(ticket)
-  // If AI rewrote the plan file, prefer checkbox lines from that file
-  const fromFile = planMarkdown
-    ? planMarkdown
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter((l) => /^- \[[ xX]\]\s+/.test(l))
-        .map((l) => l.replace(/^- \[[ xX]\]\s+/, "").trim())
-        .filter(Boolean)
-    : []
-  const finalSteps = fromFile.length > 0 ? fromFile : steps
+  const raw = planMarkdown?.trim() ?? ""
+  const meta = raw ? extractBoardMeta(raw) : undefined
+  const steps = raw ? extractPlanCheckboxes(raw) : draftSteps(ticket)
+  const finalSteps = steps.length > 0 ? steps : draftSteps(ticket)
+  const lead = raw ? extractPlanLead(raw) : undefined
+  const sections = raw ? extractPlanSections(raw) : []
 
-  const desc = ticket.description?.trim()
-  const metaBits = [ticket.issueType, ticket.priority, ticket.status].filter(Boolean)
+  const problem = findSection(sections, /problem|context|bağlam|sorun|neden/i)
+  const approach = findSection(sections, /approach|yaklaş|strategy|strateji|teknik/i)
+  const doneSection = findSection(sections, /done when|acceptance|nasıl|kabul|tamamlan|doğrula/i)
+  const oosSection = findSection(sections, /out of scope|kapsam dışı|olmayan/i)
+  const riskSection = findSection(sections, /risk|open question|soru|açık/i)
+  const testSection = findSection(sections, /test|verif|doğrula/i)
+
+  const acceptance =
+    meta?.acceptance?.length
+      ? meta.acceptance
+      : doneSection
+        ? sectionBullets(doneSection.body, 10)
+        : []
+  const outOfScope =
+    meta?.out_of_scope?.length
+      ? meta.out_of_scope
+      : oosSection
+        ? sectionBullets(oosSection.body, 6)
+        : []
+  const risks =
+    meta?.risks?.length
+      ? meta.risks
+      : riskSection
+        ? sectionBullets(riskSection.body, 6)
+        : []
+
+  const metaBits = [
+    ticket.issueType,
+    ticket.priority,
+    ticket.status,
+    ticket.dueDate && `due ${ticket.dueDate}`,
+    ticket.labels?.length && ticket.labels.join(", "),
+  ].filter(Boolean)
 
   const nodes: AdfNode[] = [
     botMarkerParagraph(),
@@ -41,9 +98,9 @@ export function formatPlanAdf(ticket: Ticket, planMarkdown?: string): AdfNode {
       paragraph(strong("ReplaceMe"), text("  ·  plan ready")),
       paragraph(
         text("Next: "),
-        code("rm approve"),
+        code("rpm approve"),
         text(" (implement + PR) or "),
-        code("rm reject"),
+        code("rpm reject"),
         text(" (cancel)"),
       ),
     ),
@@ -54,30 +111,50 @@ export function formatPlanAdf(ticket: Ticket, planMarkdown?: string): AdfNode {
     nodes.push(paragraph(em(metaBits.join(" · "))))
   }
 
-  nodes.push(heading(4, "Goal"), paragraph(text(ticket.summary)))
-
-  nodes.push(heading(4, "From the ticket"))
-  if (desc) {
-    // Split long description into short paragraphs for readability
-    for (const p of desc.split(/\n\s*\n/).map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean)) {
-      nodes.push(paragraph(text(p.slice(0, 1500))))
-    }
-  } else {
-    nodes.push(
-      paragraph(
-        em("No description on this issue. Steps below are inferred from the summary only."),
-      ),
-    )
+  if (ticket.repos?.length) {
+    nodes.push(heading(4, "Repos"), bulletList(...ticket.repos))
   }
 
-  nodes.push(heading(4, "Proposed steps"), bulletList(...finalSteps.map((s) => s)))
+  // Context / problem (richer than a single lead line)
+  const contextParas = problem
+    ? proseBlocks(problem.body, 4)
+    : lead
+      ? [lead]
+      : [ticket.summary]
+  nodes.push(heading(4, "Context"))
+  for (const p of contextParas) nodes.push(paragraph(text(p)))
+
+  if (approach) {
+    const ap = proseBlocks(approach.body, 3)
+    if (ap.length) {
+      nodes.push(heading(4, "Approach"))
+      for (const p of ap) nodes.push(paragraph(text(p)))
+    }
+  }
+
+  nodes.push(heading(4, "Steps"), bulletList(...finalSteps.map((s) => s.slice(0, 500))))
+
+  if (testSection) {
+    const tb = sectionBullets(testSection.body, 8)
+    if (tb.length) nodes.push(heading(4, "Verification"), bulletList(...tb))
+  }
+
+  if (acceptance.length) {
+    nodes.push(heading(4, "Done when"), bulletList(...acceptance.map((s) => s.slice(0, 400))))
+  }
+  if (outOfScope.length) {
+    nodes.push(heading(4, "Out of scope"), bulletList(...outOfScope.map((s) => s.slice(0, 300))))
+  }
+  if (risks.length) {
+    nodes.push(heading(4, "Risks / questions"), bulletList(...risks.map((s) => s.slice(0, 300))))
+  }
 
   nodes.push(
-    heading(4, "Constraints"),
+    heading(4, "Ship notes"),
     bulletList(
       `Branch: replaceme/${ticket.key}`,
-      "Commit only — never push or merge from the worker",
-      "Smallest change that closes the ticket",
+      `Commits include ${ticket.key}`,
+      "Worker does not push/merge — human merges the PR",
     ),
   )
 
@@ -105,20 +182,84 @@ export function formatStatusAdf(
   lines.push(
     paragraph(
       text("Commands: "),
-      code("rm plan"),
+      code("rpm plan"),
       text(" · "),
-      code("rm approve"),
+      code("rpm approve"),
       text(" · "),
-      code("rm reject"),
+      code("rpm status"),
       text(" · "),
-      code("rm status"),
+      code("rpm config"),
       text(" · "),
-      code("rm resume"),
-      text(" · "),
-      code("rm stop"),
+      code("rpm help"),
     ),
   )
   return adfDoc(...lines)
+}
+
+/** Live config snapshot for `rpm config`. */
+export function formatConfigAdf(cfg: {
+  opencode_bin: string
+  opencode_model?: string
+  plan_ai: boolean
+  auto_plan_on_assign: boolean
+  run_tests: boolean
+  auto_review: boolean
+  poll_interval_sec: number
+  project: string
+  github_repo?: string
+  repo: string
+}): AdfNode {
+  const model = cfg.opencode_model?.trim() || "(OpenCode default)"
+  return adfDoc(
+    botMarkerParagraph(),
+    panel(
+      "note",
+      paragraph(strong("ReplaceMe"), text("  ·  config")),
+      paragraph(text("Runtime knobs — change with "), code("rpm config <key> <value>")),
+    ),
+    bulletList(
+      `model: ${model}`,
+      `plan_ai: ${cfg.plan_ai ? "on" : "off"}`,
+      `auto_plan: ${cfg.auto_plan_on_assign ? "on" : "off"}`,
+      `tests: ${cfg.run_tests ? "on" : "off"}`,
+      `review: ${cfg.auto_review ? "on" : "off"}`,
+      `poll: ${cfg.poll_interval_sec}s`,
+      `opencode: ${cfg.opencode_bin}`,
+      `project: ${cfg.project}`,
+      `github_repo: ${cfg.github_repo ?? "(legacy path only)"}`,
+      `workspace: ${cfg.repo}`,
+    ),
+    heading(4, "Set"),
+    bulletList(
+      "rpm config model provider/model",
+      "rpm config model clear",
+      "rpm config plan_ai on|off",
+      "rpm config auto_plan on|off",
+      "rpm config tests on|off",
+      "rpm config review on|off",
+      "rpm config poll 15",
+    ),
+  )
+}
+
+export function formatHelpAdf(): AdfNode {
+  return adfDoc(
+    botMarkerParagraph(),
+    panel(
+      "info",
+      paragraph(strong("ReplaceMe"), text("  ·  help")),
+      paragraph(text("Jira commands (prefix "), code("rpm"), text(")")),
+    ),
+    bulletList(
+      "rpm plan — draft plan",
+      "rpm approve — implement → test → PR → review",
+      "rpm reject / rpm stop — cancel",
+      "rpm status — FSM state + PR",
+      "rpm resume — continue after failure",
+      "rpm config — show / set runtime settings (model, plan_ai, …)",
+      "rpm help — this message",
+    ),
+  )
 }
 
 export function formatSimpleAdf(

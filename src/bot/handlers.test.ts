@@ -24,6 +24,7 @@ const cfg: Config = {
   operator_email: "me@x.com",
   project: "AB",
   repo: "/tmp/repo",
+  github_repos: [],
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 15,
@@ -56,19 +57,24 @@ function flatComments(): string[] {
   return comments.map((c) => (typeof c === "string" ? c : bodyToText(c)))
 }
 
-function ctx(): HandlerCtx {
+function ctx(replyToCommentId?: string): HandlerCtx {
   return {
     cfg,
     client: {
       myOpenIssues: vi.fn(async () => [ticket]),
       getIssue: vi.fn(async () => ticket),
       listComments: vi.fn(async () => []),
+      listRemoteLinks: vi.fn(async () => []),
       addComment: vi.fn(async (_k, body) => {
         comments.push(body)
       }),
+      addReaction: vi.fn(async () => false),
       transitionTo: vi.fn(async () => {}),
+      updateIssue: vi.fn(async () => {}),
+      createSubtask: vi.fn(async () => undefined),
     },
     log: () => {},
+    replyToCommentId,
   }
 }
 
@@ -80,9 +86,19 @@ describe("handleCommand plan", () => {
     expect(run?.planPath).toBeTruthy()
     const flat = flatComments()[0]!
     expect(isBotMessage(flat)).toBe(true)
-    expect(flat).toContain("rm approve")
+    expect(flat).toContain("rpm approve")
     expect(flat).toContain("fix login")
     expect(comments[0]).toMatchObject({ type: "doc", version: 1 })
+  })
+
+  it("threads the plan reply under the user command comment", async () => {
+    const c = ctx("999")
+    await handleCommand(c, ticket, "plan")
+    expect(c.client.addComment).toHaveBeenCalledWith(
+      "AB-1",
+      expect.objectContaining({ type: "doc" }),
+      { parentId: "999" },
+    )
   })
 })
 
@@ -103,5 +119,38 @@ describe("handleCommand reject", () => {
     await handleCommand(c, ticket, "reject")
     expect(loadRun("AB-1")?.state).toBe("cancelled")
     expect(flatComments()[0]).toContain("cancelled")
+  })
+})
+
+describe("handleCommand config", () => {
+  it("shows config snapshot", async () => {
+    // seed a config file for patchConfig/show
+    const { writeConfig } = await import("../config/load.js")
+    writeConfig({
+      site: "https://x.atlassian.net",
+      email: "bot@x.com",
+      project: "AB",
+      repo: "/tmp/repo",
+      opencode_model: "xai/grok-4.5",
+    })
+    const c = ctx()
+    await handleCommand(c, ticket, { verb: "config", rest: "" })
+    const flat = flatComments()[0]!
+    expect(flat).toContain("xai/grok-4.5")
+    expect(flat).toContain("rpm config model")
+  })
+
+  it("sets model via rpm config", async () => {
+    const { writeConfig, tryLoadConfig } = await import("../config/load.js")
+    writeConfig({
+      site: "https://x.atlassian.net",
+      email: "bot@x.com",
+      project: "AB",
+      repo: "/tmp/repo",
+    })
+    const c = ctx()
+    await handleCommand(c, ticket, { verb: "config", rest: "model deepseek/deepseek-chat" })
+    expect(tryLoadConfig()?.opencode_model).toBe("deepseek/deepseek-chat")
+    expect(flatComments()[0]).toContain("deepseek/deepseek-chat")
   })
 })

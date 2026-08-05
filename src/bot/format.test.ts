@@ -3,7 +3,6 @@ import type { Ticket } from "../domain/types.js"
 import { bodyToText } from "../jira/adf.js"
 import { formatPlanAdf, formatStatusAdf } from "./format.js"
 import { isBotMessage, parseCommand } from "./protocol.js"
-// format tests only
 
 const ticket: Ticket = {
   key: "AB-1",
@@ -17,18 +16,55 @@ const ticket: Ticket = {
 }
 
 describe("formatPlanAdf", () => {
-  it("shows goal, ticket context, and real steps — not dummy step 1", () => {
+  it("shows plan from ticket steps when no file", () => {
     const doc = formatPlanAdf(ticket)
     expect(doc.type).toBe("doc")
     const flat = bodyToText(doc)
     expect(isBotMessage(flat)).toBe(true)
     expect(parseCommand(flat)).toBeUndefined()
-    expect(flat).toContain("rm approve")
+    expect(flat).toContain("rpm approve")
     expect(flat).toContain("fix login")
     expect(flat).toContain("fix cookie")
     expect(flat).toContain("add test")
     expect(flat).not.toMatch(/step 1/i)
-    expect(flat).toContain("From the ticket")
+  })
+
+  it("prefers AI plan sections, steps, acceptance (any language)", () => {
+    const plan = `# AB-1 — fix login
+
+## Problem / context
+
+Oturum çerezini düzeltiyoruz; redirect /home olmalı. Kullanıcılar login sonrası kayboluyor.
+
+## Approach
+
+Cookie path ve SameSite ayarlarını düzelt; mevcut auth middleware'e dokunma.
+
+## Adımlar
+- [ ] cookie path düzelt
+- [ ] redirect test ekle
+
+## Tamamlanınca
+- [ ] login sonrası /home
+
+## Out of scope
+- SSO değişikliği
+
+## Risks & open questions
+- Eski mobil client kırılabilir mi?
+
+\`\`\`replaceme-board
+{"labels":["replaceme","auth"],"due_in_days":3,"subtasks":[],"acceptance":["login → /home"],"out_of_scope":["SSO"],"risks":["mobil"]}
+\`\`\`
+`
+    const flat = bodyToText(formatPlanAdf(ticket, plan))
+    expect(flat).toContain("cookie path düzelt")
+    expect(flat).toContain("redirect test ekle")
+    expect(flat).toMatch(/çerezini|Oturum/)
+    expect(flat).toMatch(/Approach|Cookie path/)
+    expect(flat).toContain("login → /home")
+    expect(flat).toContain("SSO")
+    expect(flat).toContain("rpm approve")
   })
 
   it("infers from summary when description empty", () => {
@@ -36,7 +72,6 @@ describe("formatPlanAdf", () => {
       formatPlanAdf({ ...ticket, description: "", summary: "Add logout button" }),
     )
     expect(flat).toContain("Add logout button")
-    expect(flat).toContain("No description")
   })
 })
 

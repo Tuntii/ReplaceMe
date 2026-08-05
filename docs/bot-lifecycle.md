@@ -1,7 +1,29 @@
 # ReplaceMe — Bot identity & task lifecycle
 
-**Status:** locked direction (2026-08-04)  
-**Product name meaning:** *replace me* — a teammate you assign work to, not a personal macro.
+**Status:** locked direction (2026-08-04); company multi-repo spine (2026-08-05)  
+**Product name meaning:** *replace me* — a teammate you assign work to, not a personal macro.  
+**Product SoT** for behavior. eng-plan is historical architecture notes.
+
+---
+
+## Omurga (company v1)
+
+> Assign bot → plan → human `rpm approve` → implement/test → **PR per changed repo** → review write-up → human merge.
+
+- Terminal: `setup` / `serve` / `config` / `doctor` only for ops.  
+- Daily: **Jira comments** with prefix **`rpm`** (not `rm`).  
+- WIP implement = 1 ticket. Forge Marketplace app = later.
+
+### Multi-repo
+
+| Rule | Behavior |
+|------|----------|
+| Allowlist | `github_repos` (+ primary `github_repo`) in config — company registry |
+| Discovery | Issue text + remote links, **hard-filtered** to allowlist |
+| Empty discovery | **Primary only** (not every allowlisted repo) |
+| Outside allowlist | Dropped (logged) |
+| Layout | `~/.replaceme/repos/<owner>/<name>` + worktrees; multi → bundle |
+| PRs | One PR per repo that received commits |
 
 ---
 
@@ -9,16 +31,19 @@
 
 | Role | Who | Owns |
 |------|-----|------|
-| **Human (you)** | Tunay / team member | Product judgment, plan approval, **merge** |
-| **ReplaceMe bot** | Dedicated Atlassian + GitHub identity | Implementation, tests, PR, **written review** |
-| **Not** | Your personal account | Avoid: commits/reviews as Tuntii while dogfooding “bot” |
+| **Human (you)** | Team member | Product judgment, plan approval, **merge** |
+| **ReplaceMe bot (Jira)** | Service Account or dedicated bot user | Assignee; plan/progress/done comments |
+| **ReplaceMe bot (GitHub)** | `replacemebott[bot]` (official App) | Branches, PRs, review comments |
+| **Not** | Your personal account | Avoid: commits/reviews as yourself while dogfooding “bot” |
+
+**Platform note:** Jira Cloud self-hosted REST has no Forge `asApp` actor. Bot is an Atlassian **account** identity until a future Forge hybrid.
 
 The bot is treated like a junior engineer on the board:
 
 1. You **assign** the Jira issue to the bot (same as assigning a person).
-2. Bot drafts a **plan** (with test plan).
-3. You **approve** the plan (`rm approve` or later: button).
-4. Bot **implements** in a worktree, **runs tests**, opens a **PR**.
+2. Bot drafts a **plan** (repos listed; with test plan).
+3. You **approve** the plan (`rpm approve` or later: button).
+4. Bot **implements** in worktree(s), **runs tests**, opens **PR(s)**.
 5. Bot posts a **human-style PR review** (summary, risks, test evidence, residual TODOs).
 6. **You** merge (and close/Done in Jira if needed).
 
@@ -66,7 +91,7 @@ Merge stays human. Review is documentation + quality gate signal, not silent aut
 ```
 assign (Jira → bot)
   → plan          (template + optional OpenCode on repo)
-  → await human   (rm approve / rm reject)
+  → await human   (rpm approve / rpm reject)
   → implement     (OpenCode --auto in worktree)
   → test          (project test command if present)
   → push + PR
@@ -93,7 +118,7 @@ synced → planning → awaiting_approval → approved
 ```
 
 Terminal: `jira_updated` | `cancelled`.  
-Failures: `failed` with `failedFrom` for `rm resume`.
+Failures: `failed` with `failedFrom` for `rpm resume`.
 
 ---
 
@@ -116,8 +141,8 @@ GitHub often **forbids approving your own PR**. Same bot as author → use **com
 | Trigger | Behaviour |
 |---------|-----------|
 | Issue **assigned to bot** + `auto_plan_on_assign` | Draft plan + Jira comment (no implement until approve) |
-| Comment `rm plan` / `rm approve` / … | Explicit control (current UX) |
-| `rm resume` | Continue from `failed` / mid-flight |
+| Comment `rpm plan` / `rpm approve` / `rpm config` / … | Explicit control (current UX) |
+| `rpm resume` | Continue from `failed` / mid-flight |
 
 Human still approves plan. Assignment alone must **not** silently ship code.
 

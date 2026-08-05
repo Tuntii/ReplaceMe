@@ -9,14 +9,33 @@ const ConfigZ = z.object({
   /** Jira API user — prefer a dedicated bot account */
   email: z.string().email(),
   /**
-   * Who may post rm commands. Defaults to `email`.
+   * Who may post rpm commands. Defaults to `email`.
    * In bot mode set this to the human operator while `email` is the bot.
    */
   operator_email: z.string().email().optional(),
   project: z.string(),
+  /**
+   * Default / primary GitHub `owner/name`.
+   * Local clone managed under ~/.replaceme/repos/<owner>/<name>.
+   */
+  github_repo: z.string().optional(),
+  /**
+   * All repos this Jira project may use (allowlist + defaults).
+   * A single ticket can still touch a subset (discovery + this list).
+   */
+  github_repos: z.array(z.string()).default([]),
+  /**
+   * Local checkout path (primary). Prefer derived from github_repo (managed).
+   * Kept for legacy configs and as the resolved path written by setup.
+   */
   repo: z.string(),
   base_branch: z.string().default("main"),
   opencode_bin: z.string().default("opencode"),
+  /**
+   * Model for `opencode run -m` (format: `provider/model`, e.g. `xai/grok-4.5`).
+   * Empty / omitted → OpenCode default model.
+   */
+  opencode_model: z.string().optional(),
   /** seconds between Jira comment polls (serve) */
   poll_interval_sec: z.number().int().positive().default(15),
   /** if true, plan step asks opencode to refine the template */
@@ -79,9 +98,15 @@ export type ConfigInput = {
   email: string
   operator_email?: string
   project: string
+  /** GitHub owner/name — primary workspace identity */
+  github_repo?: string
+  /** Project allowlist / multi-repo registry */
+  github_repos?: string[]
+  /** Local path (managed ~/.replaceme/repos/... when github_repo is set) */
   repo: string
   base_branch?: string
   opencode_bin?: string
+  opencode_model?: string
   poll_interval_sec?: number
   plan_ai?: boolean
   auto_plan_on_assign?: boolean
@@ -115,9 +140,14 @@ export function renderConfigToml(input: ConfigInput): string {
     email: input.email,
     operator_email: input.operator_email,
     project: input.project,
+    github_repo: input.github_repo?.trim() || undefined,
+    github_repos: (input.github_repos ?? [])
+      .map((r) => r.trim())
+      .filter(Boolean),
     repo: input.repo,
     base_branch: input.base_branch ?? "main",
     opencode_bin: input.opencode_bin ?? "opencode",
+    opencode_model: input.opencode_model?.trim() || undefined,
     poll_interval_sec: input.poll_interval_sec ?? 15,
     plan_ai: input.plan_ai ?? false,
     auto_plan_on_assign: input.auto_plan_on_assign ?? true,
@@ -153,9 +183,17 @@ export function renderConfigToml(input: ConfigInput): string {
     `email = ${tomlStr(parsed.email)}`,
     ...(parsed.operator_email ? [`operator_email = ${tomlStr(parsed.operator_email)}`] : []),
     `project = ${tomlStr(parsed.project)}`,
+    ...(parsed.github_repo ? [`github_repo = ${tomlStr(parsed.github_repo)}`] : []),
+    ...(parsed.github_repos.length
+      ? [
+          `github_repos = [${parsed.github_repos.map((r) => tomlStr(r)).join(", ")}]`,
+        ]
+      : [`# github_repos = ["org/frontend", "org/backend"]  # multi-repo project`]),
+    `# primary local checkout (managed when github_repo is set):`,
     `repo = ${tomlStr(parsed.repo)}`,
     `base_branch = ${tomlStr(parsed.base_branch)}`,
     `opencode_bin = ${tomlStr(parsed.opencode_bin)}`,
+    ...(parsed.opencode_model ? [`opencode_model = ${tomlStr(parsed.opencode_model)}`] : []),
     `poll_interval_sec = ${parsed.poll_interval_sec}`,
     `plan_ai = ${parsed.plan_ai}`,
     `auto_plan_on_assign = ${parsed.auto_plan_on_assign}`,
@@ -226,4 +264,51 @@ export function loadConfig(): Config {
     throw new Error(`invalid ${file}: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")} — fix or re-run \`replaceme setup\``)
   }
   return parsed.data
+}
+
+/** Merge patch onto existing config and rewrite config.toml (runtime `rpm config`). */
+export function patchConfig(patch: {
+  opencode_model?: string | null
+  github_repo?: string | null
+  repo?: string
+  plan_ai?: boolean
+  auto_plan_on_assign?: boolean
+  run_tests?: boolean
+  auto_review?: boolean
+  poll_interval_sec?: number
+}): Config {
+  const cur = loadConfig()
+  const nextModel =
+    patch.opencode_model === null
+      ? undefined
+      : patch.opencode_model !== undefined
+        ? patch.opencode_model.trim() || undefined
+        : cur.opencode_model
+  const nextGh =
+    patch.github_repo === null
+      ? undefined
+      : patch.github_repo !== undefined
+        ? patch.github_repo.trim() || undefined
+        : cur.github_repo
+  return writeConfig({
+    site: cur.site,
+    email: cur.email,
+    operator_email: cur.operator_email,
+    project: cur.project,
+    github_repo: nextGh,
+    github_repos: cur.github_repos,
+    repo: patch.repo ?? cur.repo,
+    base_branch: cur.base_branch,
+    opencode_bin: cur.opencode_bin,
+    opencode_model: nextModel,
+    poll_interval_sec: patch.poll_interval_sec ?? cur.poll_interval_sec,
+    plan_ai: patch.plan_ai ?? cur.plan_ai,
+    auto_plan_on_assign: patch.auto_plan_on_assign ?? cur.auto_plan_on_assign,
+    run_tests: patch.run_tests ?? cur.run_tests,
+    auto_review: patch.auto_review ?? cur.auto_review,
+    identity: cur.identity,
+    github: cur.github,
+    jira: cur.jira,
+    status: cur.status,
+  })
 }
