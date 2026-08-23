@@ -23,7 +23,7 @@ const base: Config = {
     private_key_path: "/tmp/nope.pem",
   },
   jira: { auth: "token" },
-  status: { in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review" },
 }
 
 afterEach(() => {

@@ -169,6 +169,14 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
             prUrl: prUrls[0],
             prUrls,
           }
+          // A PR exists, so the card belongs in review now — not after the bot
+          // finishes writing its review. Best effort: a board without that
+          // transition must not stall the run.
+          try {
+            await deps.jiraTransition(run.key, cfg.status.in_review)
+          } catch (e) {
+            deps.log(`jira: could not move ${run.key} to ${cfg.status.in_review}: ${e instanceof Error ? e.message : e}`)
+          }
           run = step(run, "pushed")
         } catch (e) {
           return step(run, "fail", String(e instanceof Error ? e.message : e))
@@ -215,7 +223,6 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
             run.key,
             `[replaceme] PR + review ready\n${urls.join("\n")}\n\n${name} posted a human-style PR review. **Merge stays human.**`,
           )
-          await deps.jiraTransition(run.key, cfg.status.in_review)
           run = step(run, "jira_update")
         } catch (e) {
           run = {

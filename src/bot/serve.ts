@@ -116,6 +116,7 @@ export async function pollOnce(ctx: HandlerCtx, signal?: AbortSignal): Promise<v
     if (cfg.auto_plan_on_assign) {
       await maybeAutoPlan(ctx, ticket)
     }
+    await maybeStatusApprove(ctx, ticket)
   }
   saveCursor(cursor)
 }
@@ -130,6 +131,28 @@ async function maybeAutoPlan(ctx: HandlerCtx, ticket: Ticket): Promise<void> {
   } catch (e) {
     log(`${ticket.key}: auto plan failed: ${e instanceof Error ? e.message : e}`)
   }
+}
+
+/**
+ * Moving the card to the configured in-progress status IS the approval, so a
+ * human never has to learn `rpm approve`. Gated on `awaiting_approval`, which
+ * makes it idempotent: once approve lands, the state moves on and later polls
+ * see the same status without re-firing.
+ */
+export async function maybeStatusApprove(ctx: HandlerCtx, ticket: Ticket): Promise<void> {
+  const log = ctx.log ?? console.log
+  if (loadRun(ticket.key)?.state !== "awaiting_approval") return
+  if (!sameStatus(ticket.status, ctx.cfg.status.in_progress)) return
+  log(`${ticket.key}: status → ${ticket.status} — treating as approve`)
+  try {
+    await handleCommand(ctx, ticket, "approve")
+  } catch (e) {
+    log(`${ticket.key}: status approve failed: ${e instanceof Error ? e.message : e}`)
+  }
+}
+
+function sameStatus(a: string | undefined, b: string): boolean {
+  return (a ?? "").trim().toLowerCase() === b.trim().toLowerCase()
 }
 
 async function processTicket(

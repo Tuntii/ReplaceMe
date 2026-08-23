@@ -21,7 +21,7 @@ const cfg: Config = {
   identity: { display_name: "ReplaceMe", mode: "bot" },
   github: { auth: "app", app_id: "1", installation_id: "2", app_slug: "replacemebott" },
   jira: { auth: "token" },
-  status: { in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review" },
 }
 
 const ticket: Ticket = { key: "AB-1", summary: "s", description: "", status: "To Do", url: "https://x/browse/AB-1", order: 0 }
@@ -95,10 +95,21 @@ describe("orchestrate", () => {
     expect(deps.push).not.toHaveBeenCalled()
   })
 
-  it("jira partial failure stays reviewed; resume finishes jira", async () => {
+  it("a denied In Review transition does not stall the run", async () => {
     const deps = fakeDeps({
       jiraTransition: vi.fn(async () => {
         throw new Error("transition denied")
+      }),
+    })
+    const done = await orchestrate(approvedRun(), cfg, deps)
+    expect(done.state).toBe("jira_updated")
+    expect(deps.jiraTransition).toHaveBeenCalled()
+  })
+
+  it("jira comment failure stays reviewed; resume finishes jira", async () => {
+    const deps = fakeDeps({
+      jiraComment: vi.fn(async () => {
+        throw new Error("comment denied")
       }),
     })
     const partial = await orchestrate(approvedRun(), cfg, deps)

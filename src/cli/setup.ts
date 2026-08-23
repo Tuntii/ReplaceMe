@@ -538,7 +538,7 @@ function draftToInput(d: Draft, existing?: Config): ConfigInput {
     },
     github: existing?.github ?? { auth: "app" },
     jira: existing?.jira ?? { auth: "token" },
-    status: { in_review: d.in_review },
+    status: { in_progress: existing?.status.in_progress ?? "In Progress", in_review: d.in_review },
   }
 }
 

@@ -86,8 +86,9 @@ const ConfigZ = z.object({
     })
     .default({ auth: "token" }),
   status: z.object({
+    in_progress: z.string().default("In Progress"),
     in_review: z.string().default("In Review"),
-  }).default({ in_review: "In Review" }),
+  }).default({ in_progress: "In Progress", in_review: "In Review" }),
 })
 
 export type Config = z.infer<typeof ConfigZ>
@@ -127,7 +128,7 @@ export type ConfigInput = {
     cloud_id?: string
     redirect_uri?: string
   }
-  status?: { in_review?: string }
+  status?: { in_progress?: string; in_review?: string }
 }
 
 export function configPath(): string {
@@ -172,7 +173,7 @@ export function renderConfigToml(input: ConfigInput): string {
       cloud_id: input.jira?.cloud_id,
       redirect_uri: input.jira?.redirect_uri,
     },
-    status: { in_review: input.status?.in_review ?? "In Review" },
+    status: { in_progress: input.status?.in_progress ?? "In Progress", in_review: input.status?.in_review ?? "In Review" },
   })
   const lines = [
     `# ReplaceMe config — bot teammate (see docs/bot-lifecycle.md)`,
@@ -226,6 +227,7 @@ export function renderConfigToml(input: ConfigInput): string {
     ...(parsed.jira.redirect_uri ? [`redirect_uri = ${tomlStr(parsed.jira.redirect_uri)}`] : []),
     ``,
     `[status]`,
+    `in_progress = ${tomlStr(parsed.status.in_progress)}`,
     `in_review = ${tomlStr(parsed.status.in_review)}`,
     ``,
   ]

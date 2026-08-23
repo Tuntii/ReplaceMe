@@ -35,7 +35,7 @@ const cfg: Config = {
   identity: { display_name: "ReplaceMe", mode: "bot" },
   github: { auth: "app", app_id: "1", installation_id: "2" },
   jira: { auth: "token" },
-  status: { in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review" },
 }
 
 let tmp: string

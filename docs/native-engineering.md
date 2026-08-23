@@ -25,8 +25,8 @@ Related: `docs/bot-lifecycle.md` (product SoT).
 
 ## P1 — Jira/GitHub sözleşmesi (`rpm` azalır)
 
-- [ ] **Transition = komut**  
-  Map: assign → plan · “In Progress” (veya onay transition) → implement · PR açık → `In Review`. Config `[status]` genişlesin.
+- [x] **Transition = komut**  
+  `[status].in_progress` eklendi. Kartı In Progress'e çekmek `rpm approve` yerine geçer; `rpm approve` de kartı In Progress'e taşır. `In Review` artık PR açılınca yazılıyor (review bitince değil), best-effort — board'da o transition yoksa run durmuyor.
 
 - [ ] **Jira comment incelir**  
   Kart description + subtask asıl spec. Comment: kısa “plan ready / PR opened” + link. Duvar comment native değil.
@@ -34,8 +34,8 @@ Related: `docs/bot-lifecycle.md` (product SoT).
 - [ ] **CI asıl test**  
   Local `run_tests` dogfood. Company: GitHub Actions required check; bot PR’de Actions URL. Fail → Jira Blocked + log.
 
-- [ ] **PR review native**  
-  Review write-up `gh pr review` COMMENT olarak kalsın; CODEOWNERS/human request-changes asıl gate. Sahte approve yok.
+- [x] **PR review native**  
+  Zaten böyleydi: `draftPrReview` hep `event: "comment"`, `gh pr review --comment` ile gidiyor. Sahte approve yok. CODEOWNERS/required-check repo ayarı — kod işi değil.
 
 ---
 

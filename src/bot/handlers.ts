@@ -242,6 +242,13 @@ async function handleApprove(ctx: HandlerCtx, ticket: Ticket): Promise<void> {
       `Approved — implementing ${ticket.key} across ${n} repo(s): ${(run.repos ?? []).map((r) => r.github_repo || "legacy").join(", ")}…`,
     ),
   )
+  // Board honesty: the card should read In Progress while the bot works. Best
+  // effort — a workflow with no such transition (or already there) is fine.
+  try {
+    await ctx.client.transitionTo(ticket.key, ctx.cfg.status.in_progress)
+  } catch (e) {
+    log(ctx, `${ticket.key}: could not move to ${ctx.cfg.status.in_progress}: ${e instanceof Error ? e.message : e}`)
+  }
   await runOrchestration(ctx, run)
 }
 
