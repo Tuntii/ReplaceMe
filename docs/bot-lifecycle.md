@@ -109,17 +109,19 @@ assign (Jira → bot)
 | Merge | Human | Never automatic |
 | Review write-up | Bot | Always after PR; like a careful teammate |
 | Tests | Bot | Fail the run if configured tests fail |
+| CI | GitHub | Checks on the PR; failure parks the card in `[status].blocked` |
 
 ### FSM states (implementation)
 
 ```
 synced → planning → awaiting_approval → approved
-  → running_worker → testing → pushing → pr_open
+  → running_worker → testing → pushing → pr_open (CI gate)
   → reviewing → reviewed → jira_updated
 ```
 
 Terminal: `jira_updated` | `cancelled`.  
-Failures: `failed` with `failedFrom` for `rpm resume`.
+Failures: `failed` with `failedFrom` for `rpm resume`. `pr_open` can fail too,
+so a resume after a CI failure re-checks CI rather than skipping it.
 
 ---
 
@@ -161,6 +163,8 @@ auto_plan_on_assign = true
 run_tests = true
 auto_review = true
 ci_wait_sec = 600                  # wait for PR checks before review; 0 disables
+webhook_port = 0                   # 0 = poll only; a port also needs webhook_secret
+# webhook_secret = "…"             # Jira webhook secret; X-Hub-Signature is verified
 
 [identity]
 display_name = "ReplaceMe"

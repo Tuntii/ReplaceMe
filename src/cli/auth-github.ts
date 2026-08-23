@@ -92,24 +92,9 @@ App:  ${OFFICIAL_GITHUB_APP.html_url}
     }
 
     const input: ConfigInput = {
-      site: existing.site,
-      email: existing.email,
-      operator_email: existing.operator_email,
-      project: existing.project,
-      repo: existing.repo,
-      base_branch: existing.base_branch,
-      github_repo: existing.github_repo,
-      github_repos: existing.github_repos,
-      opencode_bin: existing.opencode_bin,
-      opencode_model: existing.opencode_model,
-      poll_interval_sec: existing.poll_interval_sec,
-      plan_ai: existing.plan_ai,
-      auto_plan_on_assign: existing.auto_plan_on_assign,
-      run_tests: existing.run_tests,
-      auto_review: existing.auto_review,
-      identity: existing.identity,
-      status: existing.status,
-      jira: existing.jira,
+      // Spread, never a hand-copied field list: every earlier copy here
+      // silently dropped config keys added later.
+      ...existing,
       github: {
         auth: "app",
         app_id: OFFICIAL_GITHUB_APP.app_id,

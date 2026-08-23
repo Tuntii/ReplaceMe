@@ -38,6 +38,10 @@ const ConfigZ = z.object({
   opencode_model: z.string().optional(),
   /** seconds between Jira comment polls (serve) */
   poll_interval_sec: z.number().int().positive().default(15),
+  /** HTTP port for the Jira webhook receiver; 0 disables it */
+  webhook_port: z.number().int().min(0).max(65535).default(0),
+  /** shared secret Jira signs webhook payloads with (X-Hub-Signature) */
+  webhook_secret: z.string().optional(),
   /** seconds to wait for CI on the PR before falling through to review; 0 disables the gate */
   ci_wait_sec: z.number().int().min(0).default(600),
   /** if true, plan step asks opencode to refine the template */
@@ -112,6 +116,8 @@ export type ConfigInput = {
   opencode_bin?: string
   opencode_model?: string
   poll_interval_sec?: number
+  webhook_port?: number
+  webhook_secret?: string
   ci_wait_sec?: number
   plan_ai?: boolean
   auto_plan_on_assign?: boolean
@@ -154,6 +160,8 @@ export function renderConfigToml(input: ConfigInput): string {
     opencode_bin: input.opencode_bin ?? "opencode",
     opencode_model: input.opencode_model?.trim() || undefined,
     poll_interval_sec: input.poll_interval_sec ?? 15,
+    webhook_port: input.webhook_port ?? 0,
+    webhook_secret: input.webhook_secret?.trim() || undefined,
     ci_wait_sec: input.ci_wait_sec ?? 600,
     plan_ai: input.plan_ai ?? false,
     auto_plan_on_assign: input.auto_plan_on_assign ?? true,
@@ -205,6 +213,8 @@ export function renderConfigToml(input: ConfigInput): string {
     `opencode_bin = ${tomlStr(parsed.opencode_bin)}`,
     ...(parsed.opencode_model ? [`opencode_model = ${tomlStr(parsed.opencode_model)}`] : []),
     `poll_interval_sec = ${parsed.poll_interval_sec}`,
+    `webhook_port = ${parsed.webhook_port}`,
+    ...(parsed.webhook_secret ? [`webhook_secret = ${tomlStr(parsed.webhook_secret)}`] : []),
     `ci_wait_sec = ${parsed.ci_wait_sec}`,
     `plan_ai = ${parsed.plan_ai}`,
     `auto_plan_on_assign = ${parsed.auto_plan_on_assign}`,
@@ -315,6 +325,8 @@ export function patchConfig(patch: {
     opencode_bin: cur.opencode_bin,
     opencode_model: nextModel,
     poll_interval_sec: patch.poll_interval_sec ?? cur.poll_interval_sec,
+    webhook_port: cur.webhook_port,
+    webhook_secret: cur.webhook_secret,
     ci_wait_sec: cur.ci_wait_sec,
     plan_ai: patch.plan_ai ?? cur.plan_ai,
     auto_plan_on_assign: patch.auto_plan_on_assign ?? cur.auto_plan_on_assign,

@@ -14,6 +14,7 @@ import { lockHolder } from "../store/lock.js"
 import { loadRun } from "../store/runs.js"
 import { handleCommand, type HandlerCtx } from "./handlers.js"
 import { isBotMessage, parseCommand, type ParsedCommand } from "./protocol.js"
+import { startWebhook } from "./webhook.js"
 
 /**
  * Ack a user command immediately: try native 👀 reaction; if the reaction API
@@ -103,23 +104,58 @@ function preview(body: string, n = 60): string {
   return one.length <= n ? one : `${one.slice(0, n)}…`
 }
 
+// Serializes poll ticks and webhook pokes so they never interleave — both
+// mutate the cursor file and run state.
+let queue: Promise<unknown> = Promise.resolve()
+function serialize<T>(fn: () => Promise<T>): Promise<T> {
+  const next = queue.then(fn, fn)
+  queue = next.catch(() => {})
+  return next
+}
+
+/** Per-ticket work: process new commands, then auto-plan/auto-approve. */
+async function handleTicket(
+  ctx: HandlerCtx,
+  ticket: Ticket,
+  cursor: CursorFile,
+): Promise<CursorFile> {
+  const next = await processTicket(ctx, ticket, cursor)
+  if (ctx.cfg.auto_plan_on_assign) {
+    await maybeAutoPlan(ctx, ticket)
+  }
+  await maybeStatusApprove(ctx, ticket)
+  return next
+}
+
 /** One poll tick: sync issues, process new commands. */
 export async function pollOnce(ctx: HandlerCtx, signal?: AbortSignal): Promise<void> {
-  const { cfg, client } = ctx
-  const log = ctx.log ?? console.log
-  let cursor = loadCursor()
-  const tickets = await client.myOpenIssues(cfg.project)
-  log(`poll: ${tickets.length} open issue(s)`)
+  return serialize(async () => {
+    const { cfg, client } = ctx
+    const log = ctx.log ?? console.log
+    let cursor = loadCursor()
+    const tickets = await client.myOpenIssues(cfg.project)
+    log(`poll: ${tickets.length} open issue(s)`)
 
-  for (const ticket of tickets) {
-    if (signal?.aborted) return
-    cursor = await processTicket(ctx, ticket, cursor)
-    if (cfg.auto_plan_on_assign) {
-      await maybeAutoPlan(ctx, ticket)
+    for (const ticket of tickets) {
+      if (signal?.aborted) return
+      cursor = await handleTicket(ctx, ticket, cursor)
     }
-    await maybeStatusApprove(ctx, ticket)
-  }
-  saveCursor(cursor)
+    saveCursor(cursor)
+  })
+}
+
+/** Webhook-triggered poke: fetch one issue and run the same per-ticket work as a poll tick. Never rejects. */
+export async function pokeIssue(ctx: HandlerCtx, key: string): Promise<void> {
+  const log = ctx.log ?? console.log
+  return serialize(async () => {
+    try {
+      const ticket = await ctx.client.getIssue(key)
+      const cursor = await handleTicket(ctx, ticket, loadCursor())
+      saveCursor(cursor)
+    } catch (e) {
+      log(`webhook: ${key}: poke failed: ${e instanceof Error ? e.message : e}`)
+    }
+  })
 }
 
 /** First time an assigned issue has no run yet → draft plan (human still approves). */
@@ -261,6 +297,16 @@ export async function serve(opts: ServeOpts): Promise<void> {
     `serve: commands — rpm plan | approve | reject | status | resume | stop | config | help`,
   )
 
+  let webhookServer: ReturnType<typeof startWebhook> | undefined
+  if (cfg.webhook_port > 0) {
+    if (!cfg.webhook_secret) {
+      log("webhook: webhook_port set but webhook_secret missing — not listening")
+    } else {
+      webhookServer = startWebhook(ctx, cfg.webhook_port, cfg.webhook_secret, log)
+    }
+  }
+  signal?.addEventListener("abort", () => webhookServer?.close(), { once: true })
+
   let ticks = 0
   while (!signal?.aborted) {
     // Reload cfg each tick so rpm config poll/model apply without restart
@@ -273,8 +319,12 @@ export async function serve(opts: ServeOpts): Promise<void> {
       log(`poll error: ${e instanceof Error ? e.message : e}`)
     }
     ticks++
-    if (maxTicks !== undefined && ticks >= maxTicks) return
+    if (maxTicks !== undefined && ticks >= maxTicks) {
+      webhookServer?.close()
+      return
+    }
     if (signal?.aborted) return
     await sleep(intervalMs)
   }
+  webhookServer?.close()
 }

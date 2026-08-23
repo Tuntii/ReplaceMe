@@ -41,8 +41,8 @@ Related: `docs/bot-lifecycle.md` (product SoT).
 
 ## P2 — platform event (daemon hissi bitsin)
 
-- [ ] **Jira webhook (Forge sonra)**  
-  Poll yerine: assign, comment, transition event. `serve` hâlâ worker host, tetikleyici HTTP.
+- [x] **Jira webhook (Forge sonra)**  
+  `webhook_port` + `webhook_secret` (ikisi de yoksa dinlemiyor). `POST /jira`, `X-Hub-Signature` HMAC zorunlu, 202 hemen dönüyor. Webhook sadece tetikleyici: `pokeIssue` mevcut poll koduna gidiyor, poll de kapanmıyor. **Dogfood:** public URL + Jira admin'de webhook kaydı gerekiyor.
 
 - [x] **Approve UI**  
   Kartı `[status].in_progress`'e çekmek onay yerine geçiyor (P1 #1) — Jira'nın kendi UI'ı approve UI oldu. `rpm approve` fallback duruyor. Forge button P3'te kalsın.

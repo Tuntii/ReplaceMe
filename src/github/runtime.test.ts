@@ -11,6 +11,7 @@ const base: Config = {
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 15,
+  webhook_port: 0,
   ci_wait_sec: 600,
   plan_ai: false,
   auto_plan_on_assign: true,
