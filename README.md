@@ -16,7 +16,7 @@ pnpm replaceme doctor
 pnpm replaceme serve    # leave running
 ```
 
-Then in Jira: assign an issue to the bot → comment `rpm approve` after the plan looks good.
+Then in Jira: assign an issue to the bot. After the plan looks good, comment `rpm approve` **or** move the card to In Progress. You still merge the PR.
 
 **Full guide:** [docs/SETUP.md](docs/SETUP.md)
 
@@ -24,7 +24,7 @@ Then in Jira: assign an issue to the bot → comment `rpm approve` after the pla
 
 ```
 rpm plan       # draft plan (optional if auto_plan_on_assign)
-rpm approve    # implement → test → PR → review → Jira In Review
+rpm approve    # implement → test → CI → PR → review (or move card to In Progress)
 rpm reject     # cancel
 rpm status     # state + PR url
 rpm resume     # continue after failure
@@ -51,7 +51,7 @@ replaceme serve          # daemon
 | Piece | Role |
 |-------|------|
 | Jira comments / assign | Primary UX |
-| `replaceme serve` | Local daemon (poll) |
+| `replaceme serve` | Local daemon (poll; optional Jira webhook) |
 | OpenCode | Coding worker |
 | Official GitHub App ([replacemebott](https://github.com/apps/replacemebott)) | Push + PR as `replacemebott[bot]` — users install, never create their own App |
 | Human | Plan gate + merge |
