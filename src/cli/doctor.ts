@@ -14,6 +14,9 @@ import {
   opencodeAuthPath,
 } from "../worker/opencode-auth.js"
 import { verifyGithubAppFromConfig } from "./auth-github.js"
+import { checkPlanPath, checkRepoPolicy } from "../github/policy.js"
+import { githubProcessEnv } from "../github/runtime.js"
+import { resolveRepoPath } from "../git/workspace.js"
 
 export type CheckLevel = "ok" | "warn" | "fail"
 
@@ -245,6 +248,28 @@ export async function runDoctor(): Promise<{ checks: Check[]; exitCode: number }
     level: "ok",
     detail: `plan_ai=${cfg.plan_ai} auto_plan=${cfg.auto_plan_on_assign} tests=${cfg.run_tests} review=${cfg.auto_review}`,
   })
+
+  // Policy pack — read-only check that human gates are actually real (never changes repo settings)
+  if (cfg.github_repos.length > 0) {
+    const ghEnv = await githubProcessEnv(cfg)
+    for (const repo of cfg.github_repos) {
+      for (const finding of checkRepoPolicy(repo, cfg.base_branch, ghEnv)) {
+        push(finding)
+      }
+    }
+  }
+  try {
+    const local = resolveRepoPath(cfg)
+    if (fs.existsSync(local)) {
+      push(checkPlanPath(local))
+    }
+  } catch (e) {
+    push({
+      name: "policy:plan-path",
+      level: "warn",
+      detail: String(e instanceof Error ? e.message : e),
+    })
+  }
 
   const fails = checks.filter((c) => c.level === "fail").length
   const warns = checks.filter((c) => c.level === "warn").length

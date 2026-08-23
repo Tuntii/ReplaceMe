@@ -516,6 +516,9 @@ async function stepDone(): Promise<StepResult> {
 
 function draftToInput(d: Draft, existing?: Config): ConfigInput {
   return {
+    // Base on the whole existing config so keys the wizard does not ask about
+    // survive a re-run; the wizard's own answers override below.
+    ...(existing ?? {}),
     site: d.site,
     email: d.email,
     operator_email: d.mode === "bot" ? d.operator_email : undefined,
@@ -538,7 +541,11 @@ function draftToInput(d: Draft, existing?: Config): ConfigInput {
     },
     github: existing?.github ?? { auth: "app" },
     jira: existing?.jira ?? { auth: "token" },
-    status: { in_review: d.in_review },
+    status: {
+      in_progress: existing?.status.in_progress ?? "In Progress",
+      in_review: d.in_review,
+      blocked: existing?.status.blocked ?? "Blocked",
+    },
   }
 }
 

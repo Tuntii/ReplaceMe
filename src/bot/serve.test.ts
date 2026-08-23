@@ -3,12 +3,13 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Config } from "../config/load.js"
-import type { Ticket } from "../domain/types.js"
+import { newRun, type Ticket } from "../domain/types.js"
 import { bodyToText } from "../jira/adf.js"
-import { loadRun } from "../store/runs.js"
+import { acquireLock } from "../store/lock.js"
+import { loadRun, saveRun } from "../store/runs.js"
 import { getLastCommentId, isIssueSeen, loadCursor } from "./cursor.js"
 import type { HandlerCtx } from "./handlers.js"
-import { pollOnce } from "./serve.js"
+import { maybeStatusApprove, pollOnce } from "./serve.js"
 
 function postedText(posted: unknown[]): string[] {
   return posted.map((p) => (typeof p === "string" ? p : bodyToText(p)))
@@ -33,6 +34,8 @@ const cfg: Config = {
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 1,
+  webhook_port: 0,
+  ci_wait_sec: 600,
   plan_ai: false,
   auto_plan_on_assign: false,
   run_tests: true,
@@ -40,7 +43,7 @@ const cfg: Config = {
   identity: { display_name: "ReplaceMe", mode: "bot" },
   github: { auth: "app", app_id: "1", installation_id: "2" },
   jira: { auth: "token" },
-  status: { in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review", blocked: "Blocked" },
 }
 
 let tmp: string
@@ -218,5 +221,44 @@ describe("pollOnce", () => {
     expect(ctx.client.addReaction).toHaveBeenCalledWith("AB-1", "12", "1f440")
     expect(posted.some((p) => p.body === "👀")).toBe(false)
     expect(posted.every((p) => p.parentId === "12")).toBe(true)
+  })
+})
+
+describe("maybeStatusApprove", () => {
+  function ctxWithLog(logs: string[]): HandlerCtx {
+    return {
+      cfg,
+      client: makeClient({ listComments: () => [], posted: [] }),
+      log: (m) => logs.push(m),
+    }
+  }
+
+  it("ignores a ticket with no awaiting_approval run", async () => {
+    const logs: string[] = []
+    await maybeStatusApprove(ctxWithLog(logs), { ...ticket, status: "In Progress" })
+    expect(logs).toEqual([])
+  })
+
+  it("ignores a status that is not the configured in-progress one", async () => {
+    saveRun({ ...newRun(ticket), state: "awaiting_approval" })
+    const logs: string[] = []
+    await maybeStatusApprove(ctxWithLog(logs), { ...ticket, status: "To Do" })
+    expect(logs).toEqual([])
+  })
+
+  it("stays quiet while another ticket holds the WIP lock", async () => {
+    saveRun({ ...newRun(ticket), state: "awaiting_approval" })
+    acquireLock("AB-9")
+    const logs: string[] = []
+    await maybeStatusApprove(ctxWithLog(logs), { ...ticket, status: "In Progress" })
+    expect(logs.some((l) => l.includes("holds WIP"))).toBe(true)
+    expect(logs.some((l) => l.includes("treating as approve"))).toBe(false)
+  })
+
+  it("treats the in-progress status as approve, case-insensitively", async () => {
+    saveRun({ ...newRun(ticket), state: "awaiting_approval" })
+    const logs: string[] = []
+    await maybeStatusApprove(ctxWithLog(logs), { ...ticket, status: "in progress" })
+    expect(logs.some((l) => l.includes("treating as approve"))).toBe(true)
   })
 })

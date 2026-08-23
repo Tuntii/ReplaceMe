@@ -48,3 +48,14 @@ export function releaseLock(key: string): void {
   const held = JSON.parse(fs.readFileSync(file, "utf8")) as Lock
   if (held.key === key) fs.rmSync(file)
 }
+
+/** Key of the ticket currently holding the WIP lock, if any. Stale locks count: acquireLock refuses those too. */
+export function lockHolder(): string | undefined {
+  const file = lockFile()
+  if (!fs.existsSync(file)) return undefined
+  try {
+    return (JSON.parse(fs.readFileSync(file, "utf8")) as Lock).key
+  } catch {
+    return undefined
+  }
+}

@@ -309,3 +309,40 @@ export function formatPrOpenedAdf(prUrl: string): AdfNode {
     ),
   )
 }
+
+/**
+ * Short "plan ready" note for when the spec already lives on the card
+ * (description + subtasks). The wall-of-text plan comment is only a fallback
+ * for when enrichment could not write it there.
+ */
+export function formatPlanReadyAdf(opts: {
+  descriptionUpdated: boolean
+  subtasks: string[]
+  inProgressStatus: string
+  planPath?: string
+}): AdfNode {
+  const where = opts.subtasks.length
+    ? `description and ${opts.subtasks.length} subtask(s): ${opts.subtasks.join(", ")}`
+    : "description"
+  const nodes: AdfNode[] = [
+    botMarkerParagraph(),
+    panel(
+      "success",
+      paragraph(strong("ReplaceMe"), text("  ·  plan ready")),
+      paragraph(text(`Spec is on this card — see the ${where}.`)),
+    ),
+    paragraph(
+      text("Approve by moving this card to "),
+      strong(opts.inProgressStatus),
+      text(", or comment "),
+      code("rpm approve"),
+      text(". "),
+      code("rpm reject"),
+      text(" cancels."),
+    ),
+  ]
+  if (opts.planPath) {
+    nodes.push(paragraph(em(`Full plan ships with the branch as ${opts.planPath}.`)))
+  }
+  return adfDoc(...nodes)
+}

@@ -26,7 +26,7 @@ const TABLE: Partial<Record<RunState, Partial<Record<RunEvent, RunState>>>> = {
   reviewed: { jira_update: "jira_updated" },
 }
 
-const CAN_FAIL: RunState[] = ["planning", "running_worker", "testing", "pushing", "reviewing"]
+const CAN_FAIL: RunState[] = ["planning", "running_worker", "testing", "pushing", "pr_open", "reviewing"]
 
 export class IllegalTransition extends Error {
   constructor(run: Run, event: RunEvent) {

@@ -26,7 +26,7 @@ describe("renderConfigToml / writeConfig", () => {
       base_branch: "develop",
       poll_interval_sec: 20,
       opencode_model: "xai/grok-4.5",
-      status: { in_review: "Code Review" },
+      status: { in_progress: "In Progress", in_review: "Code Review" },
     })
     expect(cfg.project).toBe("AB")
     expect(cfg.status.in_review).toBe("Code Review")

@@ -1,6 +1,10 @@
+import fs from "node:fs"
 import type { Config } from "../config/load.js"
 import type { Run, RunRepo } from "../domain/types.js"
+import type { PrChecksResult } from "../git/gh.js"
 import { transition } from "../fsm/machine.js"
+import { hasProductChanges, plantPlanInWorktrees } from "../plan/in-repo.js"
+import { draftPrBody } from "../plan/pr-body.js"
 import type { TestResult } from "../worker/test-runner.js"
 import type { ReviewDraft } from "../review/draft.js"
 
@@ -13,6 +17,7 @@ export interface RunDeps {
   push(dir: string): void | Promise<void>
   prView(dir: string): string | undefined | Promise<string | undefined>
   prCreate(dir: string, title: string, body: string): string | Promise<string>
+  prChecks(dir: string): Promise<PrChecksResult>
   draftReview(run: Run): ReviewDraft
   prReview(dir: string, body: string, event: ReviewDraft["event"]): void | Promise<void>
   jiraComment(key: string, text: string): Promise<void>
@@ -62,6 +67,10 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
           }
           deps.save(run)
         }
+        dirs = worktreeDirs(run, cfg, deps)
+        if (run.planPath && fs.existsSync(run.planPath)) {
+          plantPlanInWorktrees(dirs, run.key, fs.readFileSync(run.planPath, "utf8"), deps.log)
+        }
         try {
           await deps.runWorker(run.worktree!, run)
         } catch (e) {
@@ -71,6 +80,12 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
         const anyCommits = dirs.some((d) => deps.hasNewCommits(d, cfg.base_branch))
         if (!anyCommits) {
           return step(run, "fail", "worker produced no commits in any repo")
+        }
+        const anyProduct = dirs.some((d) =>
+          fs.existsSync(d) ? hasProductChanges(d, cfg.base_branch) : true,
+        )
+        if (!anyProduct) {
+          return step(run, "fail", "worker produced no product changes (only the in-repo plan file)")
         }
         run = step(run, "worker_ok")
         break
@@ -109,7 +124,6 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
 
       case "pushing": {
         try {
-          const name = cfg.identity.display_name
           const prUrls: string[] = []
           const nextRepos: RunRepo[] = []
 
@@ -130,6 +144,9 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
               nextRepos.push(entry)
               continue
             }
+            if (run.planPath && fs.existsSync(run.planPath)) {
+              plantPlanInWorktrees([dir], run.key, fs.readFileSync(run.planPath, "utf8"), deps.log)
+            }
             await deps.push(dir)
             const existing = await deps.prView(dir)
             const label = entry.github_repo ? ` (${entry.github_repo})` : ""
@@ -138,21 +155,7 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
               (await deps.prCreate(
                 dir,
                 `${run.key}: ${run.ticket.summary}${label}`,
-                [
-                  `Closes ${run.ticket.url}`,
-                  ``,
-                  entry.github_repo ? `Repo: \`${entry.github_repo}\`` : "",
-                  `## ${name}`,
-                  `Automated task lifecycle: plan (human-approved) → implement → test → review.`,
-                  cfg.github.auth === "app"
-                    ? `Auth: official GitHub App (\`replacemebott[bot]\`).`
-                    : `Auth: gh/PAT (dev fallback).`,
-                  `**Merge stays human.**`,
-                  ``,
-                  run.testSummary ? `### Tests\n${run.testSummary}` : "",
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
+                draftPrBody(run, { githubRepo: entry.github_repo || undefined }),
               ))
             prUrls.push(url)
             nextRepos.push({ ...entry, prUrl: url })
@@ -168,6 +171,14 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
             prUrl: prUrls[0],
             prUrls,
           }
+          // A PR exists, so the card belongs in review now — not after the bot
+          // finishes writing its review. Best effort: a board without that
+          // transition must not stall the run.
+          try {
+            await deps.jiraTransition(run.key, cfg.status.in_review)
+          } catch (e) {
+            deps.log(`jira: could not move ${run.key} to ${cfg.status.in_review}: ${e instanceof Error ? e.message : e}`)
+          }
           run = step(run, "pushed")
         } catch (e) {
           return step(run, "fail", String(e instanceof Error ? e.message : e))
@@ -176,6 +187,51 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
       }
 
       case "pr_open": {
+        if (cfg.ci_wait_sec > 0) {
+          try {
+            const dirs = worktreeDirs(run, cfg, deps).filter((d) =>
+              deps.hasNewCommits(d, cfg.base_branch),
+            )
+            const dir = dirs[0] ?? run.worktree
+            if (dir) {
+              const start = Date.now()
+              let result: PrChecksResult
+              for (;;) {
+                result = await deps.prChecks(dir)
+                const elapsedSec = (Date.now() - start) / 1000
+                if (result.pending && elapsedSec < cfg.ci_wait_sec) {
+                  await new Promise((r) => setTimeout(r, 15_000))
+                  continue
+                }
+                break
+              }
+
+              if (result.pending) {
+                deps.log(
+                  `${run.key}: CI still pending after ${cfg.ci_wait_sec}s — continuing to review (${result.summary})`,
+                )
+                run = { ...run, ciSummary: `${result.summary} (timed out waiting for CI)` }
+                deps.save(run)
+              } else {
+                run = { ...run, ciSummary: result.summary }
+                deps.save(run)
+                if (!result.ok) {
+                  try {
+                    await deps.jiraTransition(run.key, cfg.status.blocked)
+                  } catch (e) {
+                    deps.log(
+                      `jira: could not move ${run.key} to ${cfg.status.blocked}: ${e instanceof Error ? e.message : e}`,
+                    )
+                  }
+                  return step(run, "fail", `CI failed: ${result.summary}`)
+                }
+              }
+            }
+          } catch (e) {
+            deps.log(`${run.key}: CI check failed, continuing without it: ${e instanceof Error ? e.message : e}`)
+          }
+        }
+
         if (!cfg.auto_review) {
           run = step(run, "review")
           run = { ...run, reviewBody: "(auto_review=false)" }
@@ -214,7 +270,6 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
             run.key,
             `[replaceme] PR + review ready\n${urls.join("\n")}\n\n${name} posted a human-style PR review. **Merge stays human.**`,
           )
-          await deps.jiraTransition(run.key, cfg.status.in_review)
           run = step(run, "jira_update")
         } catch (e) {
           run = {

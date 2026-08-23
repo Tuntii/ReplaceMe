@@ -28,6 +28,8 @@ const cfg: Config = {
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 15,
+  webhook_port: 0,
+  ci_wait_sec: 600,
   plan_ai: false,
   auto_plan_on_assign: true,
   run_tests: true,
@@ -35,7 +37,7 @@ const cfg: Config = {
   identity: { display_name: "ReplaceMe", mode: "bot" },
   github: { auth: "app", app_id: "1", installation_id: "2" },
   jira: { auth: "token" },
-  status: { in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review", blocked: "Blocked" },
 }
 
 let tmp: string
@@ -79,7 +81,7 @@ function ctx(replyToCommentId?: string): HandlerCtx {
 }
 
 describe("handleCommand plan", () => {
-  it("writes plan and posts pretty ADF comment", async () => {
+  it("writes plan and posts a short plan-ready comment once the spec is on the card", async () => {
     await handleCommand(ctx(), ticket, "plan")
     const run = loadRun("AB-1")
     expect(run?.state).toBe("awaiting_approval")
@@ -87,8 +89,21 @@ describe("handleCommand plan", () => {
     const flat = flatComments()[0]!
     expect(isBotMessage(flat)).toBe(true)
     expect(flat).toContain("rpm approve")
-    expect(flat).toContain("fix login")
+    expect(flat).toContain("Spec is on this card")
+    expect(flat).toContain("In Progress")
+    expect(flat).toContain("docs/plans/AB-1.md")
     expect(comments[0]).toMatchObject({ type: "doc", version: 1 })
+  })
+
+  it("falls back to the full plan comment when the card could not be enriched", async () => {
+    const c = ctx()
+    c.client.updateIssue = vi.fn(async () => {
+      throw new Error("no permission")
+    })
+    await handleCommand(c, ticket, "plan")
+    const flat = flatComments()[0]!
+    expect(flat).toContain("fix login")
+    expect(flat).not.toContain("Spec is on this card")
   })
 
   it("threads the plan reply under the user command comment", async () => {

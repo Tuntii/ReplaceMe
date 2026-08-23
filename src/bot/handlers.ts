@@ -12,7 +12,8 @@ import {
 import { ensureWorktree, hasNewCommits } from "../git/worktree.js"
 import { createGithubVcs } from "../github/vcs.js"
 import type { CommentBody, JiraClient } from "../jira/client.js"
-import { enrichIssueAfterPlan } from "../jira/enrich.js"
+import { enrichIssueAfterPlan, type EnrichResult } from "../jira/enrich.js"
+import { inRepoPlanPath } from "../plan/in-repo.js"
 import { generatePlan } from "../plan/generate.js"
 import { draftPrReview } from "../review/draft.js"
 import { acquireLock, releaseLock, WipError } from "../store/lock.js"
@@ -26,6 +27,7 @@ import {
   formatErrorAdf,
   formatHelpAdf,
   formatPlanAdf,
+  formatPlanReadyAdf,
   formatProgressAdf,
   formatPrOpenedAdf,
   formatSimpleAdf,
@@ -78,9 +80,10 @@ function buildDeps(ctx: HandlerCtx): RunDeps {
         `Implement Jira ticket ${r.key}: ${r.ticket.summary}.
 Repos in this workspace: ${repoList}
 (If multiple subdirectories exist, each is a separate git repo — commit in every repo you change.)
-Follow the approved plan at ${r.planPath}. Include tests if the project supports them.
+Follow the approved plan at ${r.planPath} and the in-repo copy docs/plans/${r.key}.md (already committed on this branch — keep it; update it only if the work forces a plan change).
+Include tests if the project supports them.
 Language: match the plan/ticket for any user-facing copy; keep code comments in the repo's existing language.
-Commits: include the Jira key in every commit message (smart-commit / linking), e.g. "${r.key} fix login redirect" or "${r.key}: add landing hero". Prefer clear, atomic commits.
+Commits: include the Jira key in every commit message so Jira Development links (smart-commit), e.g. "${r.key} fix login redirect" or "${r.key}: add landing hero". Prefer clear, atomic commits.
 Do not push, do not merge.`,
         path.join(logsDir(), `${r.key}-run.log`),
         { model: cfg.opencode_model },
@@ -91,6 +94,7 @@ Do not push, do not merge.`,
     push: (dir) => vcs.push(dir),
     prView: (dir) => vcs.prView(dir),
     prCreate: (dir, title, body) => vcs.prCreate(dir, title, body),
+    prChecks: (dir) => vcs.prChecks(dir),
     draftReview: (r) => draftPrReview(r, { displayName: name }),
     prReview: (dir, body, event) => vcs.prReview(dir, body, event),
     jiraComment: async (k, text) => {
@@ -169,8 +173,9 @@ async function handlePlan(ctx: HandlerCtx, ticket: Ticket): Promise<void> {
     const body = fs.readFileSync(planPath, "utf8")
 
     // Board hygiene: labels, due date, description digest, subtasks
+    let enrich: EnrichResult | undefined
     try {
-      const enrich = await enrichIssueAfterPlan(ctx.client, fresh, body)
+      enrich = await enrichIssueAfterPlan(ctx.client, fresh, body)
       if (enrich.labelsAdded.length || enrich.dueDateSet || enrich.subtasksCreated.length) {
         log(
           ctx,
@@ -191,7 +196,22 @@ async function handlePlan(ctx: HandlerCtx, ticket: Ticket): Promise<void> {
       log(ctx, `${fresh.key}: enrich skipped: ${e instanceof Error ? e.message : e}`)
     }
 
-    await reply(ctx, fresh.key, formatPlanAdf(fresh, body))
+    // The spec belongs on the card, not in a wall of comment. Only fall back to
+    // the full plan comment when enrichment could not put it there.
+    const subtasks = enrich?.subtasksCreated ?? []
+    const specOnCard = Boolean(enrich?.descriptionUpdated) || subtasks.length > 0
+    await reply(
+      ctx,
+      fresh.key,
+      specOnCard
+        ? formatPlanReadyAdf({
+            descriptionUpdated: Boolean(enrich?.descriptionUpdated),
+            subtasks,
+            inProgressStatus: ctx.cfg.status.in_progress,
+            planPath: inRepoPlanPath(fresh.key),
+          })
+        : formatPlanAdf(fresh, body),
+    )
     log(
       ctx,
       `${fresh.key}: plan posted · repos=${prepared.repos.join(",") || "legacy"} (${fresh.summary.slice(0, 40)})`,
@@ -282,6 +302,15 @@ async function runOrchestration(ctx: HandlerCtx, run: Run): Promise<void> {
       return
     }
     throw e
+  }
+
+  // Board honesty: the card reads In Progress only once we actually hold the
+  // WIP lock, so a queued ticket never sits there looking worked on. Best
+  // effort — a workflow with no such transition (or already there) is fine.
+  try {
+    await ctx.client.transitionTo(run.key, ctx.cfg.status.in_progress)
+  } catch (e) {
+    log(ctx, `${run.key}: could not move to ${ctx.cfg.status.in_progress}: ${e instanceof Error ? e.message : e}`)
   }
 
   try {

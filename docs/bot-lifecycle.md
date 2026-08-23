@@ -91,12 +91,13 @@ Merge stays human. Review is documentation + quality gate signal, not silent aut
 ```
 assign (Jira → bot)
   → plan          (template + optional OpenCode on repo)
-  → await human   (rpm approve / rpm reject)
-  → implement     (OpenCode --auto in worktree)
+  → await human   (rpm approve / rpm reject, or move the card to In Progress)
+  → implement     (plan committed as docs/plans/<KEY>.md, then OpenCode --auto)
   → test          (project test command if present)
-  → push + PR
-  → review        (structured PR review comment as bot)
+  → push + PR     (body is spec excerpt; title includes KEY for Jira Development)
   → jira In Review + PR link
+  → ci            (wait for PR checks; failure → jira Blocked + run failed)
+  → review        (structured PR review comment as bot)
   → human merge   (outside ReplaceMe)
 ```
 
@@ -108,17 +109,19 @@ assign (Jira → bot)
 | Merge | Human | Never automatic |
 | Review write-up | Bot | Always after PR; like a careful teammate |
 | Tests | Bot | Fail the run if configured tests fail |
+| CI | GitHub | Checks on the PR; failure parks the card in `[status].blocked` |
 
 ### FSM states (implementation)
 
 ```
 synced → planning → awaiting_approval → approved
-  → running_worker → testing → pushing → pr_open
+  → running_worker → testing → pushing → pr_open (CI gate)
   → reviewing → reviewed → jira_updated
 ```
 
 Terminal: `jira_updated` | `cancelled`.  
-Failures: `failed` with `failedFrom` for `rpm resume`.
+Failures: `failed` with `failedFrom` for `rpm resume`. `pr_open` can fail too,
+so a resume after a CI failure re-checks CI rather than skipping it.
 
 ---
 
@@ -159,13 +162,18 @@ plan_ai = true
 auto_plan_on_assign = true
 run_tests = true
 auto_review = true
+ci_wait_sec = 600                  # wait for PR checks before review; 0 disables
+webhook_port = 0                   # 0 = poll only; a port also needs webhook_secret
+# webhook_secret = "…"             # Jira webhook secret; X-Hub-Signature is verified
 
 [identity]
 display_name = "ReplaceMe"
 # future: reviewer_github_token_env = "REPLACEME_REVIEWER_GH_TOKEN"
 
 [status]
+in_progress = "In Progress"        # moving the card here approves the plan
 in_review = "In Review"
+blocked = "Blocked"                # where a CI failure parks the card
 ```
 
 ---
