@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Config } from "../config/load.js"
 import { newRun, type Ticket } from "../domain/types.js"
 import { bodyToText } from "../jira/adf.js"
+import { acquireLock } from "../store/lock.js"
 import { loadRun, saveRun } from "../store/runs.js"
 import { getLastCommentId, isIssueSeen, loadCursor } from "./cursor.js"
 import type { HandlerCtx } from "./handlers.js"
@@ -242,6 +243,15 @@ describe("maybeStatusApprove", () => {
     const logs: string[] = []
     await maybeStatusApprove(ctxWithLog(logs), { ...ticket, status: "To Do" })
     expect(logs).toEqual([])
+  })
+
+  it("stays quiet while another ticket holds the WIP lock", async () => {
+    saveRun({ ...newRun(ticket), state: "awaiting_approval" })
+    acquireLock("AB-9")
+    const logs: string[] = []
+    await maybeStatusApprove(ctxWithLog(logs), { ...ticket, status: "In Progress" })
+    expect(logs.some((l) => l.includes("holds WIP"))).toBe(true)
+    expect(logs.some((l) => l.includes("treating as approve"))).toBe(false)
   })
 
   it("treats the in-progress status as approve, case-insensitively", async () => {

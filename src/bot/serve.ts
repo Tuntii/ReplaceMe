@@ -10,6 +10,7 @@ import {
   setLastCommentId,
   type CursorFile,
 } from "./cursor.js"
+import { lockHolder } from "../store/lock.js"
 import { loadRun } from "../store/runs.js"
 import { handleCommand, type HandlerCtx } from "./handlers.js"
 import { isBotMessage, parseCommand, type ParsedCommand } from "./protocol.js"
@@ -143,6 +144,13 @@ export async function maybeStatusApprove(ctx: HandlerCtx, ticket: Ticket): Promi
   const log = ctx.log ?? console.log
   if (loadRun(ticket.key)?.state !== "awaiting_approval") return
   if (!sameStatus(ticket.status, ctx.cfg.status.in_progress)) return
+  // The status sticks, so without this every poll would re-fire and answer with
+  // another "WIP limit" comment. Stay quiet until the lock frees up.
+  const holder = lockHolder()
+  if (holder && holder !== ticket.key) {
+    log(`${ticket.key}: in progress on the board but ${holder} holds WIP — waiting`)
+    return
+  }
   log(`${ticket.key}: status → ${ticket.status} — treating as approve`)
   try {
     await handleCommand(ctx, ticket, "approve")

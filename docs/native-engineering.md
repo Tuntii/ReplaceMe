@@ -44,11 +44,11 @@ Related: `docs/bot-lifecycle.md` (product SoT).
 - [ ] **Jira webhook (Forge sonra)**  
   Poll yerine: assign, comment, transition event. `serve` hâlâ worker host, tetikleyici HTTP.
 
-- [ ] **Approve UI**  
-  Forge/button veya transition. `rpm approve` fallback.
+- [x] **Approve UI**  
+  Kartı `[status].in_progress`'e çekmek onay yerine geçiyor (P1 #1) — Jira'nın kendi UI'ı approve UI oldu. `rpm approve` fallback duruyor. Forge button P3'te kalsın.
 
-- [ ] **Sprint native**  
-  Parent story + subtask; WIP=1 implement. Bot aynı anda 3 kartı “In Progress” göstermesin.
+- [x] **Sprint native**  
+  WIP=1 kısmı bitti: kart In Progress'e ancak lock alındıktan sonra taşınıyor, sıradaki ticket board'da çalışılıyor gibi görünmüyor; status-approve lock başkasındayken sessiz kalıyor (her poll'da "WIP limit" comment'i atmıyor). Parent story + subtask zaten `enrichIssueAfterPlan` ile kuruluyor. **Açık kalan:** bot hâlâ parent kartı implement ediyor, subtask bazında değil.
 
 - [ ] **Hosted runner**  
   `serve` hostlab (veya bir agent). Laptop ops değil; PEM/OAuth orada.
