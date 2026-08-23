@@ -1,6 +1,9 @@
+import fs from "node:fs"
 import type { Config } from "../config/load.js"
 import type { Run, RunRepo } from "../domain/types.js"
 import { transition } from "../fsm/machine.js"
+import { hasProductChanges, plantPlanInWorktrees } from "../plan/in-repo.js"
+import { draftPrBody } from "../plan/pr-body.js"
 import type { TestResult } from "../worker/test-runner.js"
 import type { ReviewDraft } from "../review/draft.js"
 
@@ -62,6 +65,10 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
           }
           deps.save(run)
         }
+        dirs = worktreeDirs(run, cfg, deps)
+        if (run.planPath && fs.existsSync(run.planPath)) {
+          plantPlanInWorktrees(dirs, run.key, fs.readFileSync(run.planPath, "utf8"), deps.log)
+        }
         try {
           await deps.runWorker(run.worktree!, run)
         } catch (e) {
@@ -71,6 +78,12 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
         const anyCommits = dirs.some((d) => deps.hasNewCommits(d, cfg.base_branch))
         if (!anyCommits) {
           return step(run, "fail", "worker produced no commits in any repo")
+        }
+        const anyProduct = dirs.some((d) =>
+          fs.existsSync(d) ? hasProductChanges(d, cfg.base_branch) : true,
+        )
+        if (!anyProduct) {
+          return step(run, "fail", "worker produced no product changes (only the in-repo plan file)")
         }
         run = step(run, "worker_ok")
         break
@@ -109,7 +122,6 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
 
       case "pushing": {
         try {
-          const name = cfg.identity.display_name
           const prUrls: string[] = []
           const nextRepos: RunRepo[] = []
 
@@ -130,6 +142,9 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
               nextRepos.push(entry)
               continue
             }
+            if (run.planPath && fs.existsSync(run.planPath)) {
+              plantPlanInWorktrees([dir], run.key, fs.readFileSync(run.planPath, "utf8"), deps.log)
+            }
             await deps.push(dir)
             const existing = await deps.prView(dir)
             const label = entry.github_repo ? ` (${entry.github_repo})` : ""
@@ -138,21 +153,7 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
               (await deps.prCreate(
                 dir,
                 `${run.key}: ${run.ticket.summary}${label}`,
-                [
-                  `Closes ${run.ticket.url}`,
-                  ``,
-                  entry.github_repo ? `Repo: \`${entry.github_repo}\`` : "",
-                  `## ${name}`,
-                  `Automated task lifecycle: plan (human-approved) → implement → test → review.`,
-                  cfg.github.auth === "app"
-                    ? `Auth: official GitHub App (\`replacemebott[bot]\`).`
-                    : `Auth: gh/PAT (dev fallback).`,
-                  `**Merge stays human.**`,
-                  ``,
-                  run.testSummary ? `### Tests\n${run.testSummary}` : "",
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
+                draftPrBody(run, { githubRepo: entry.github_repo || undefined }),
               ))
             prUrls.push(url)
             nextRepos.push({ ...entry, prUrl: url })

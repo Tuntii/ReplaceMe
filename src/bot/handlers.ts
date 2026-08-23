@@ -78,9 +78,10 @@ function buildDeps(ctx: HandlerCtx): RunDeps {
         `Implement Jira ticket ${r.key}: ${r.ticket.summary}.
 Repos in this workspace: ${repoList}
 (If multiple subdirectories exist, each is a separate git repo — commit in every repo you change.)
-Follow the approved plan at ${r.planPath}. Include tests if the project supports them.
+Follow the approved plan at ${r.planPath} and the in-repo copy docs/plans/${r.key}.md (already committed on this branch — keep it; update it only if the work forces a plan change).
+Include tests if the project supports them.
 Language: match the plan/ticket for any user-facing copy; keep code comments in the repo's existing language.
-Commits: include the Jira key in every commit message (smart-commit / linking), e.g. "${r.key} fix login redirect" or "${r.key}: add landing hero". Prefer clear, atomic commits.
+Commits: include the Jira key in every commit message so Jira Development links (smart-commit), e.g. "${r.key} fix login redirect" or "${r.key}: add landing hero". Prefer clear, atomic commits.
 Do not push, do not merge.`,
         path.join(logsDir(), `${r.key}-run.log`),
         { model: cfg.opencode_model },

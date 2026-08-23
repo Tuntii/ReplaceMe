@@ -60,6 +60,11 @@ describe("orchestrate", () => {
     expect(done.testSummary).toContain("PASS")
     expect(deps.prReview).toHaveBeenCalled()
     expect(deps.jiraTransition).toHaveBeenCalledWith("AB-1", "In Review")
+    expect(deps.prCreate).toHaveBeenCalled()
+    const prBody = String((deps.prCreate as ReturnType<typeof vi.fn>).mock.calls[0]?.[2] ?? "")
+    expect(prBody).toContain("AB-1")
+    expect(prBody).toContain("docs/plans/AB-1.md")
+    expect(prBody).not.toMatch(/Automated task lifecycle/)
   })
 
   it("tests fail → failed before push", async () => {

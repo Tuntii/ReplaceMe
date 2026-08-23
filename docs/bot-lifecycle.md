@@ -92,9 +92,9 @@ Merge stays human. Review is documentation + quality gate signal, not silent aut
 assign (Jira → bot)
   → plan          (template + optional OpenCode on repo)
   → await human   (rpm approve / rpm reject)
-  → implement     (OpenCode --auto in worktree)
+  → implement     (plan committed as docs/plans/<KEY>.md, then OpenCode --auto)
   → test          (project test command if present)
-  → push + PR
+  → push + PR     (body is spec excerpt; title includes KEY for Jira Development)
   → review        (structured PR review comment as bot)
   → jira In Review + PR link
   → human merge   (outside ReplaceMe)

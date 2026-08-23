@@ -32,7 +32,7 @@ _I am the automation teammate on this ticket — treating this like a careful hu
 - **PR:** ${run.prUrl ?? "(unknown)"}
 
 ### Plan alignment
-Approved plan path: \`${run.planPath ?? "n/a"}\`
+In-repo spec: \`docs/plans/${run.key}.md\` (also \`${run.planPath ?? "n/a"}\`)
 
 ${planExcerpt ? `Key plan lines:\n${planExcerpt}` : "_Plan file empty or missing — review against the ticket description only._"}
 

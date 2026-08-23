@@ -164,7 +164,7 @@ async function cmdRun(key: string | undefined): Promise<void> {
       runOpencode(
         cfg.opencode_bin,
         dir,
-        `Implement Jira ticket ${r.key}: ${r.ticket.summary}.\nFollow the approved plan at ${r.planPath} exactly. Include tests if applicable. Commit your work with clear messages. Do not push, do not merge.`,
+        `Implement Jira ticket ${r.key}: ${r.ticket.summary}.\nFollow the approved plan at ${r.planPath} and docs/plans/${r.key}.md on the branch. Include tests if applicable. Commits must mention ${r.key}. Do not push, do not merge.`,
         path.join(logsDir(), `${r.key}-run.log`),
         { model: cfg.opencode_model },
       ),

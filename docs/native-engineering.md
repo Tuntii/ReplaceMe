@@ -1,0 +1,78 @@
+# Native engineering backlog
+
+**Goal:** Bot, takımdaki mühendis gibi çalışır — Jira kartı, git history, CI, PR, merge.  
+**Locks:** plan gate human · merge human · no auto-merge · `rpm` power-user kalır, daily path platform olur.
+
+Related: `docs/bot-lifecycle.md` (product SoT).
+
+---
+
+## P0 — spec ve kanıt git’te yaşasın
+
+- [x] **Plan dosyasını branch’e yaz**  
+  `docs/plans/<KEY>.md` worktree’ye commit (`KEY: add implementation plan`). Plan `~/.replaceme` yanında git’te.
+
+- [x] **PR body = spec excerpt**  
+  Title/`SEM-123` + goal + acceptance + plan path. Generic “bot implemented ticket” yok.
+
+- [ ] **Development link dogfood**  
+  Commit/PR `SEM-123` ile Jira Development panelde görünsün. Kopuksa App/smart-commit’i düzelt; yeni yüzey icat etme.
+
+- [ ] **Serve token refresh dogfood**  
+  1h+ `serve` 401 basmasın (landed; bir gece koştur, kapat).
+
+---
+
+## P1 — Jira/GitHub sözleşmesi (`rpm` azalır)
+
+- [ ] **Transition = komut**  
+  Map: assign → plan · “In Progress” (veya onay transition) → implement · PR açık → `In Review`. Config `[status]` genişlesin.
+
+- [ ] **Jira comment incelir**  
+  Kart description + subtask asıl spec. Comment: kısa “plan ready / PR opened” + link. Duvar comment native değil.
+
+- [ ] **CI asıl test**  
+  Local `run_tests` dogfood. Company: GitHub Actions required check; bot PR’de Actions URL. Fail → Jira Blocked + log.
+
+- [ ] **PR review native**  
+  Review write-up `gh pr review` COMMENT olarak kalsın; CODEOWNERS/human request-changes asıl gate. Sahte approve yok.
+
+---
+
+## P2 — platform event (daemon hissi bitsin)
+
+- [ ] **Jira webhook (Forge sonra)**  
+  Poll yerine: assign, comment, transition event. `serve` hâlâ worker host, tetikleyici HTTP.
+
+- [ ] **Approve UI**  
+  Forge/button veya transition. `rpm approve` fallback.
+
+- [ ] **Sprint native**  
+  Parent story + subtask; WIP=1 implement. Bot aynı anda 3 kartı “In Progress” göstermesin.
+
+- [ ] **Hosted runner**  
+  `serve` hostlab (veya bir agent). Laptop ops değil; PEM/OAuth orada.
+
+---
+
+## P3 — sonra
+
+- [ ] Forge in-issue UI (Marketplace değil, kendi site)
+- [ ] Policy pack: required checks, CODEOWNERS, plan file path
+- [ ] WIP>1 yalnızca CI+hosted runner sonra
+- [ ] npm/GitHub Release
+
+---
+
+## Yapma
+
+- Auto-merge / deploy
+- İkinci board, AI standup tiyatrosu
+- Comment hell’i büyütmek
+- Her şeyi Forge’da yeniden yazmak
+
+---
+
+## Done when (bu backlog)
+
+Bir insan Jira’dan bot’a assign eder, kartta spec durur, PR’de aynı spec dosyası vardır, CI yeşil, Development panel dolu, merge insan. Daily `rpm` opsiyonel.
