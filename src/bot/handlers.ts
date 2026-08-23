@@ -12,7 +12,8 @@ import {
 import { ensureWorktree, hasNewCommits } from "../git/worktree.js"
 import { createGithubVcs } from "../github/vcs.js"
 import type { CommentBody, JiraClient } from "../jira/client.js"
-import { enrichIssueAfterPlan } from "../jira/enrich.js"
+import { enrichIssueAfterPlan, type EnrichResult } from "../jira/enrich.js"
+import { inRepoPlanPath } from "../plan/in-repo.js"
 import { generatePlan } from "../plan/generate.js"
 import { draftPrReview } from "../review/draft.js"
 import { acquireLock, releaseLock, WipError } from "../store/lock.js"
@@ -26,6 +27,7 @@ import {
   formatErrorAdf,
   formatHelpAdf,
   formatPlanAdf,
+  formatPlanReadyAdf,
   formatProgressAdf,
   formatPrOpenedAdf,
   formatSimpleAdf,
@@ -170,8 +172,9 @@ async function handlePlan(ctx: HandlerCtx, ticket: Ticket): Promise<void> {
     const body = fs.readFileSync(planPath, "utf8")
 
     // Board hygiene: labels, due date, description digest, subtasks
+    let enrich: EnrichResult | undefined
     try {
-      const enrich = await enrichIssueAfterPlan(ctx.client, fresh, body)
+      enrich = await enrichIssueAfterPlan(ctx.client, fresh, body)
       if (enrich.labelsAdded.length || enrich.dueDateSet || enrich.subtasksCreated.length) {
         log(
           ctx,
@@ -192,7 +195,22 @@ async function handlePlan(ctx: HandlerCtx, ticket: Ticket): Promise<void> {
       log(ctx, `${fresh.key}: enrich skipped: ${e instanceof Error ? e.message : e}`)
     }
 
-    await reply(ctx, fresh.key, formatPlanAdf(fresh, body))
+    // The spec belongs on the card, not in a wall of comment. Only fall back to
+    // the full plan comment when enrichment could not put it there.
+    const subtasks = enrich?.subtasksCreated ?? []
+    const specOnCard = Boolean(enrich?.descriptionUpdated) || subtasks.length > 0
+    await reply(
+      ctx,
+      fresh.key,
+      specOnCard
+        ? formatPlanReadyAdf({
+            descriptionUpdated: Boolean(enrich?.descriptionUpdated),
+            subtasks,
+            inProgressStatus: ctx.cfg.status.in_progress,
+            planPath: inRepoPlanPath(fresh.key),
+          })
+        : formatPlanAdf(fresh, body),
+    )
     log(
       ctx,
       `${fresh.key}: plan posted · repos=${prepared.repos.join(",") || "legacy"} (${fresh.summary.slice(0, 40)})`,

@@ -28,8 +28,8 @@ Related: `docs/bot-lifecycle.md` (product SoT).
 - [x] **Transition = komut**  
   `[status].in_progress` eklendi. Kartı In Progress'e çekmek `rpm approve` yerine geçer; `rpm approve` de kartı In Progress'e taşır. `In Review` artık PR açılınca yazılıyor (review bitince değil), best-effort — board'da o transition yoksa run durmuyor.
 
-- [ ] **Jira comment incelir**  
-  Kart description + subtask asıl spec. Comment: kısa “plan ready / PR opened” + link. Duvar comment native değil.
+- [x] **Jira comment incelir**  
+  Spec zaten `enrichIssueAfterPlan` ile description + subtask'a yazılıyordu; duvar comment onun kopyasıydı. Artık kısa "plan ready" notu gidiyor (nereye yazıldı + nasıl onaylanır + branch'teki plan yolu). Enrich karta yazamazsa tam plan comment'i fallback kalıyor.
 
 - [ ] **CI asıl test**  
   Local `run_tests` dogfood. Company: GitHub Actions required check; bot PR’de Actions URL. Fail → Jira Blocked + log.
