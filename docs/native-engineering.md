@@ -58,9 +58,9 @@ Related: `docs/bot-lifecycle.md` (product SoT).
 ## P3 — sonra
 
 - [ ] Forge in-issue UI (Marketplace değil, kendi site)
-- [ ] Policy pack: required checks, CODEOWNERS, plan file path
-- [ ] WIP>1 yalnızca CI+hosted runner sonra
-- [ ] npm/GitHub Release
+- [x] Policy pack — `rpm doctor` artık her `github_repos` girdisi için branch protection'daki required check'leri ve CODEOWNERS'ı okuyor, plan yolunun gitignore'lanmadığını doğruluyor. Sadece rapor, ayar değiştirmiyor; yetki yoksa `warn` (fail değil).
+- [ ] WIP>1 yalnızca CI+hosted runner sonra — CI bitti, hosted runner bekliyor
+- [x] npm/GitHub Release — `files`/`publishConfig`/repository metadata + `v*` tag'inde publish eden release workflow'u (tag ile package.json versiyonu uyuşmazsa duruyor). **Kalan:** npm'de `replaceme` adı boş mu, ve `NPM_TOKEN` secret'ı.
 
 ---
 
