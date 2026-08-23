@@ -173,6 +173,7 @@ async function cmdRun(key: string | undefined): Promise<void> {
     push: (dir) => vcs.push(dir),
     prView: (dir) => vcs.prView(dir),
     prCreate: (dir, title, body) => vcs.prCreate(dir, title, body),
+    prChecks: (dir) => vcs.prChecks(dir),
     draftReview: (r) => draftPrReview(r, { displayName: cfg.identity.display_name }),
     prReview: (dir, body, event) => vcs.prReview(dir, body, event),
     jiraComment: (k, text) => client.addComment(k, text),

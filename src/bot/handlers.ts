@@ -94,6 +94,7 @@ Do not push, do not merge.`,
     push: (dir) => vcs.push(dir),
     prView: (dir) => vcs.prView(dir),
     prCreate: (dir, title, body) => vcs.prCreate(dir, title, body),
+    prChecks: (dir) => vcs.prChecks(dir),
     draftReview: (r) => draftPrReview(r, { displayName: name }),
     prReview: (dir, body, event) => vcs.prReview(dir, body, event),
     jiraComment: async (k, text) => {

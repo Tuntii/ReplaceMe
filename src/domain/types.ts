@@ -93,6 +93,8 @@ export interface Run {
   prUrls?: string[]
   /** last test command output summary */
   testSummary?: string
+  /** last CI checks summary from `gh pr checks` */
+  ciSummary?: string
   /** last PR review body (markdown) */
   reviewBody?: string
   error?: string

@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import type { Config } from "../config/load.js"
 import type { Run, RunRepo } from "../domain/types.js"
+import type { PrChecksResult } from "../git/gh.js"
 import { transition } from "../fsm/machine.js"
 import { hasProductChanges, plantPlanInWorktrees } from "../plan/in-repo.js"
 import { draftPrBody } from "../plan/pr-body.js"
@@ -16,6 +17,7 @@ export interface RunDeps {
   push(dir: string): void | Promise<void>
   prView(dir: string): string | undefined | Promise<string | undefined>
   prCreate(dir: string, title: string, body: string): string | Promise<string>
+  prChecks(dir: string): Promise<PrChecksResult>
   draftReview(run: Run): ReviewDraft
   prReview(dir: string, body: string, event: ReviewDraft["event"]): void | Promise<void>
   jiraComment(key: string, text: string): Promise<void>
@@ -185,6 +187,51 @@ export async function orchestrate(run: Run, cfg: Config, deps: RunDeps): Promise
       }
 
       case "pr_open": {
+        if (cfg.ci_wait_sec > 0) {
+          try {
+            const dirs = worktreeDirs(run, cfg, deps).filter((d) =>
+              deps.hasNewCommits(d, cfg.base_branch),
+            )
+            const dir = dirs[0] ?? run.worktree
+            if (dir) {
+              const start = Date.now()
+              let result: PrChecksResult
+              for (;;) {
+                result = await deps.prChecks(dir)
+                const elapsedSec = (Date.now() - start) / 1000
+                if (result.pending && elapsedSec < cfg.ci_wait_sec) {
+                  await new Promise((r) => setTimeout(r, 15_000))
+                  continue
+                }
+                break
+              }
+
+              if (result.pending) {
+                deps.log(
+                  `${run.key}: CI still pending after ${cfg.ci_wait_sec}s — continuing to review (${result.summary})`,
+                )
+                run = { ...run, ciSummary: `${result.summary} (timed out waiting for CI)` }
+                deps.save(run)
+              } else {
+                run = { ...run, ciSummary: result.summary }
+                deps.save(run)
+                if (!result.ok) {
+                  try {
+                    await deps.jiraTransition(run.key, cfg.status.blocked)
+                  } catch (e) {
+                    deps.log(
+                      `jira: could not move ${run.key} to ${cfg.status.blocked}: ${e instanceof Error ? e.message : e}`,
+                    )
+                  }
+                  return step(run, "fail", `CI failed: ${result.summary}`)
+                }
+              }
+            }
+          } catch (e) {
+            deps.log(`${run.key}: CI check failed, continuing without it: ${e instanceof Error ? e.message : e}`)
+          }
+        }
+
         if (!cfg.auto_review) {
           run = step(run, "review")
           run = { ...run, reviewBody: "(auto_review=false)" }

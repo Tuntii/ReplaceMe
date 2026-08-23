@@ -14,6 +14,7 @@ const cfg: Config = {
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 15,
+  ci_wait_sec: 600,
   plan_ai: false,
   auto_plan_on_assign: true,
   run_tests: true,
@@ -21,7 +22,7 @@ const cfg: Config = {
   identity: { display_name: "ReplaceMe", mode: "bot" },
   github: { auth: "app", app_id: "1", installation_id: "2", app_slug: "replacemebott" },
   jira: { auth: "token" },
-  status: { in_progress: "In Progress", in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review", blocked: "Blocked" },
 }
 
 const ticket: Ticket = { key: "AB-1", summary: "s", description: "", status: "To Do", url: "https://x/browse/AB-1", order: 0 }
@@ -41,6 +42,7 @@ function fakeDeps(overrides: Partial<RunDeps> = {}): RunDeps {
     push: vi.fn(),
     prView: vi.fn(() => undefined),
     prCreate: vi.fn(() => "https://github.com/x/y/pull/1"),
+    prChecks: vi.fn(async () => ({ ok: true, pending: false, checks: [], summary: "all checks passed" })),
     draftReview: vi.fn(() => ({ body: "review body", event: "comment" as const })),
     prReview: vi.fn(),
     jiraComment: vi.fn(async () => {}),
@@ -133,5 +135,27 @@ describe("orchestrate", () => {
 
   it("refuses to run from a non-runnable state", async () => {
     await expect(orchestrate(newRun(ticket), cfg, fakeDeps())).rejects.toThrow(/cannot run/)
+  })
+
+  it("failing CI checks fail the run and block the ticket", async () => {
+    const deps = fakeDeps({
+      prChecks: vi.fn(async () => ({
+        ok: false,
+        pending: false,
+        checks: [],
+        summary: "2 passed, 1 failed: build",
+      })),
+    })
+    const failed = await orchestrate(approvedRun(), cfg, deps)
+    expect(failed.state).toBe("failed")
+    expect(failed.error).toContain("CI failed")
+    expect(deps.jiraTransition).toHaveBeenCalledWith("AB-1", "Blocked")
+  })
+
+  it("ci_wait_sec=0 skips the CI gate entirely", async () => {
+    const deps = fakeDeps()
+    const done = await orchestrate(approvedRun(), { ...cfg, ci_wait_sec: 0 }, deps)
+    expect(done.state).toBe("jira_updated")
+    expect(deps.prChecks).not.toHaveBeenCalled()
   })
 })

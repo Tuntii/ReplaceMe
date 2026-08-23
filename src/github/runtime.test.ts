@@ -11,6 +11,7 @@ const base: Config = {
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 15,
+  ci_wait_sec: 600,
   plan_ai: false,
   auto_plan_on_assign: true,
   run_tests: true,
@@ -23,7 +24,7 @@ const base: Config = {
     private_key_path: "/tmp/nope.pem",
   },
   jira: { auth: "token" },
-  status: { in_progress: "In Progress", in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review", blocked: "Blocked" },
 }
 
 afterEach(() => {

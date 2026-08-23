@@ -31,8 +31,8 @@ Related: `docs/bot-lifecycle.md` (product SoT).
 - [x] **Jira comment incelir**  
   Spec zaten `enrichIssueAfterPlan` ile description + subtask'a yazılıyordu; duvar comment onun kopyasıydı. Artık kısa "plan ready" notu gidiyor (nereye yazıldı + nasıl onaylanır + branch'teki plan yolu). Enrich karta yazamazsa tam plan comment'i fallback kalıyor.
 
-- [ ] **CI asıl test**  
-  Local `run_tests` dogfood. Company: GitHub Actions required check; bot PR’de Actions URL. Fail → Jira Blocked + log.
+- [x] **CI asıl test**  
+  `gh pr checks` wrapper eklendi; `pr_open`'da `ci_wait_sec` (default 600, 0=kapalı) kadar bekleniyor. Fail → `[status].blocked` + run `failed` (`rpm resume` CI'a tekrar bakar), Actions URL Jira error comment'inde ve PR review'unda. Pending timeout run'ı öldürmüyor, `gh` patlarsa gate atlanıyor.
 
 - [x] **PR review native**  
   Zaten böyleydi: `draftPrReview` hep `event: "comment"`, `gh pr review --comment` ile gidiyor. Sahte approve yok. CODEOWNERS/required-check repo ayarı — kod işi değil.

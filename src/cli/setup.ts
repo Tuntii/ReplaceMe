@@ -527,6 +527,7 @@ function draftToInput(d: Draft, existing?: Config): ConfigInput {
     opencode_bin: d.opencode_bin,
     opencode_model: d.opencode_model,
     poll_interval_sec: d.poll_interval_sec,
+    ci_wait_sec: existing?.ci_wait_sec ?? 600,
     plan_ai: d.plan_ai,
     auto_plan_on_assign: d.auto_plan_on_assign,
     run_tests: d.run_tests,
@@ -538,7 +539,11 @@ function draftToInput(d: Draft, existing?: Config): ConfigInput {
     },
     github: existing?.github ?? { auth: "app" },
     jira: existing?.jira ?? { auth: "token" },
-    status: { in_progress: existing?.status.in_progress ?? "In Progress", in_review: d.in_review },
+    status: {
+      in_progress: existing?.status.in_progress ?? "In Progress",
+      in_review: d.in_review,
+      blocked: existing?.status.blocked ?? "Blocked",
+    },
   }
 }
 

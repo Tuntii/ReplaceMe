@@ -21,6 +21,7 @@ export function draftPrReview(run: Run, opts?: { displayName?: string }): Review
     .join("\n")
 
   const testBlock = run.testSummary?.trim() || "_No test summary recorded._"
+  const ciLine = run.ciSummary ? `\n**CI:** ${run.ciSummary}` : ""
 
   const body = `## ${name} review
 
@@ -37,7 +38,7 @@ In-repo spec: \`docs/plans/${run.key}.md\` (also \`${run.planPath ?? "n/a"}\`)
 ${planExcerpt ? `Key plan lines:\n${planExcerpt}` : "_Plan file empty or missing — review against the ticket description only._"}
 
 ### Test evidence
-${testBlock}
+${testBlock}${ciLine}
 
 ### What a human should still check
 - [ ] Diff matches the **approved plan** (no silent scope creep)

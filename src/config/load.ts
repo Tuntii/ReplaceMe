@@ -38,6 +38,8 @@ const ConfigZ = z.object({
   opencode_model: z.string().optional(),
   /** seconds between Jira comment polls (serve) */
   poll_interval_sec: z.number().int().positive().default(15),
+  /** seconds to wait for CI on the PR before falling through to review; 0 disables the gate */
+  ci_wait_sec: z.number().int().min(0).default(600),
   /** if true, plan step asks opencode to refine the template */
   plan_ai: z.boolean().default(false),
   /** draft plan when a new issue is assigned to the bot (still needs human approve) */
@@ -88,7 +90,8 @@ const ConfigZ = z.object({
   status: z.object({
     in_progress: z.string().default("In Progress"),
     in_review: z.string().default("In Review"),
-  }).default({ in_progress: "In Progress", in_review: "In Review" }),
+    blocked: z.string().default("Blocked"),
+  }).default({ in_progress: "In Progress", in_review: "In Review", blocked: "Blocked" }),
 })
 
 export type Config = z.infer<typeof ConfigZ>
@@ -109,6 +112,7 @@ export type ConfigInput = {
   opencode_bin?: string
   opencode_model?: string
   poll_interval_sec?: number
+  ci_wait_sec?: number
   plan_ai?: boolean
   auto_plan_on_assign?: boolean
   run_tests?: boolean
@@ -128,7 +132,7 @@ export type ConfigInput = {
     cloud_id?: string
     redirect_uri?: string
   }
-  status?: { in_progress?: string; in_review?: string }
+  status?: { in_progress?: string; in_review?: string; blocked?: string }
 }
 
 export function configPath(): string {
@@ -150,6 +154,7 @@ export function renderConfigToml(input: ConfigInput): string {
     opencode_bin: input.opencode_bin ?? "opencode",
     opencode_model: input.opencode_model?.trim() || undefined,
     poll_interval_sec: input.poll_interval_sec ?? 15,
+    ci_wait_sec: input.ci_wait_sec ?? 600,
     plan_ai: input.plan_ai ?? false,
     auto_plan_on_assign: input.auto_plan_on_assign ?? true,
     run_tests: input.run_tests ?? true,
@@ -173,7 +178,11 @@ export function renderConfigToml(input: ConfigInput): string {
       cloud_id: input.jira?.cloud_id,
       redirect_uri: input.jira?.redirect_uri,
     },
-    status: { in_progress: input.status?.in_progress ?? "In Progress", in_review: input.status?.in_review ?? "In Review" },
+    status: {
+      in_progress: input.status?.in_progress ?? "In Progress",
+      in_review: input.status?.in_review ?? "In Review",
+      blocked: input.status?.blocked ?? "Blocked",
+    },
   })
   const lines = [
     `# ReplaceMe config — bot teammate (see docs/bot-lifecycle.md)`,
@@ -196,6 +205,7 @@ export function renderConfigToml(input: ConfigInput): string {
     `opencode_bin = ${tomlStr(parsed.opencode_bin)}`,
     ...(parsed.opencode_model ? [`opencode_model = ${tomlStr(parsed.opencode_model)}`] : []),
     `poll_interval_sec = ${parsed.poll_interval_sec}`,
+    `ci_wait_sec = ${parsed.ci_wait_sec}`,
     `plan_ai = ${parsed.plan_ai}`,
     `auto_plan_on_assign = ${parsed.auto_plan_on_assign}`,
     `run_tests = ${parsed.run_tests}`,
@@ -229,6 +239,7 @@ export function renderConfigToml(input: ConfigInput): string {
     `[status]`,
     `in_progress = ${tomlStr(parsed.status.in_progress)}`,
     `in_review = ${tomlStr(parsed.status.in_review)}`,
+    `blocked = ${tomlStr(parsed.status.blocked)}`,
     ``,
   ]
   return lines.join("\n")
@@ -304,6 +315,7 @@ export function patchConfig(patch: {
     opencode_bin: cur.opencode_bin,
     opencode_model: nextModel,
     poll_interval_sec: patch.poll_interval_sec ?? cur.poll_interval_sec,
+    ci_wait_sec: cur.ci_wait_sec,
     plan_ai: patch.plan_ai ?? cur.plan_ai,
     auto_plan_on_assign: patch.auto_plan_on_assign ?? cur.auto_plan_on_assign,
     run_tests: patch.run_tests ?? cur.run_tests,

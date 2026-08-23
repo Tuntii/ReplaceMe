@@ -1,5 +1,5 @@
 import type { Config } from "../config/load.js"
-import { prCreate, prReview, prView } from "../git/gh.js"
+import { prChecks, prCreate, prReview, prView, type PrChecksResult } from "../git/gh.js"
 import { push as gitPush } from "../git/worktree.js"
 import type { ReviewDraft } from "../review/draft.js"
 import { getInstallationAccessToken, githubProcessEnv, isAppAuth } from "./runtime.js"
@@ -10,6 +10,7 @@ export interface GithubVcs {
   prView(dir: string): Promise<string | undefined>
   prCreate(dir: string, title: string, body: string): Promise<string>
   prReview(dir: string, body: string, event: ReviewDraft["event"]): Promise<void>
+  prChecks(dir: string): Promise<PrChecksResult>
 }
 
 export function createGithubVcs(cfg: Config): GithubVcs {
@@ -33,6 +34,10 @@ export function createGithubVcs(cfg: Config): GithubVcs {
     async prReview(dir, body, event) {
       const env = await githubProcessEnv(cfg)
       prReview(dir, body, event, env)
+    },
+    async prChecks(dir) {
+      const env = await githubProcessEnv(cfg)
+      return prChecks(dir, env)
     },
   }
 }

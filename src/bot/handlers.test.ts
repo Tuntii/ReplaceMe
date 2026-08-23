@@ -28,6 +28,7 @@ const cfg: Config = {
   base_branch: "main",
   opencode_bin: "opencode",
   poll_interval_sec: 15,
+  ci_wait_sec: 600,
   plan_ai: false,
   auto_plan_on_assign: true,
   run_tests: true,
@@ -35,7 +36,7 @@ const cfg: Config = {
   identity: { display_name: "ReplaceMe", mode: "bot" },
   github: { auth: "app", app_id: "1", installation_id: "2" },
   jira: { auth: "token" },
-  status: { in_progress: "In Progress", in_review: "In Review" },
+  status: { in_progress: "In Progress", in_review: "In Review", blocked: "Blocked" },
 }
 
 let tmp: string

@@ -96,6 +96,7 @@ assign (Jira → bot)
   → test          (project test command if present)
   → push + PR     (body is spec excerpt; title includes KEY for Jira Development)
   → jira In Review + PR link
+  → ci            (wait for PR checks; failure → jira Blocked + run failed)
   → review        (structured PR review comment as bot)
   → human merge   (outside ReplaceMe)
 ```
@@ -159,13 +160,16 @@ plan_ai = true
 auto_plan_on_assign = true
 run_tests = true
 auto_review = true
+ci_wait_sec = 600                  # wait for PR checks before review; 0 disables
 
 [identity]
 display_name = "ReplaceMe"
 # future: reviewer_github_token_env = "REPLACEME_REVIEWER_GH_TOKEN"
 
 [status]
+in_progress = "In Progress"        # moving the card here approves the plan
 in_review = "In Review"
+blocked = "Blocked"                # where a CI failure parks the card
 ```
 
 ---
